@@ -327,6 +327,147 @@ static void testResponseTime()
     check (latencyMs >= 0.0 && latencyMs < 150.0, "Reaktion schneller als 150 ms", buf);
 }
 
+// Closed loop: source + gain * (room resonance) of the processed output. This
+// is what happens on stage when the fader is pushed past the feedback point,
+// and it is the only honest way to test "does it howl or not".
+struct FeedbackRig
+{
+    double sr;
+    std::vector<float> delayLine;
+    int    writePos = 0;
+    int    delay    = 0;
+    BiquadCoeffs room {};
+    BiquadState  roomState[2];
+
+    FeedbackRig (double sampleRate, double f0, double q, double boostDb, double delaySec)
+        : sr (sampleRate)
+    {
+        delay = std::max (1, (int) (delaySec * sampleRate));
+        delayLine.assign ((size_t) delay, 0.0f);
+        room = makePeaking (sampleRate, f0, q, boostDb);
+        roomState[0].reset();
+        roomState[1].reset();
+    }
+
+    // returns the signal that goes back to the microphone
+    void process (std::vector<float>& block, float gain) noexcept
+    {
+        for (size_t i = 0; i < block.size(); ++i)
+        {
+            const float delayed = delayLine[(size_t) writePos];
+            delayLine[(size_t) writePos] = block[i];
+            writePos = (writePos + 1) % delay;
+
+            block[i] = std::clamp (gain * processBiquad (room, roomState[0], delayed), -1.0f, 1.0f);
+        }
+    }
+};
+
+static void testClosedLoopStability()
+{
+    std::printf ("\nGeschlossener Kreis: hohe Lautstaerke darf nicht aufschaukeln\n");
+
+    const double sr = 48000.0;
+    const int n = (int) (sr * 6.0);
+    const double f0 = 1200.0;
+    const int block = 64;
+
+    std::mt19937 rng (53);
+    auto source = musicBed (n, sr, rng, false);
+
+    // the singer holds a note right on the room resonance for a moment: this is
+    // the energy that starts the loop
+    for (int i = 0; i < (int) (sr * 0.6); ++i)
+        source[(size_t) i] += (float) (0.03 * std::sin (2.0 * kPi * f0 * (double) i / sr));
+
+    // loop gain above the howl threshold: 0.60 * (+12 dB) = 2.4 at f0, i.e. +7.6 dB
+    auto run = [&] (bool withEngine)
+    {
+        FeedbackRig rig (sr, f0, 6.0, 12.0, 4.0 / f0); // loop phase aligned at f0
+
+        Engine engine;
+        Parameters p;
+        p.mode      = Mode::Hunt;
+        p.attackMs  = 60.0f;
+        p.depthDb   = 18.0f;
+        p.musicGuard = true;
+        engine.setParameters (p);
+        engine.prepare (sr, block);
+
+        std::vector<float> out ((size_t) n, 0.0f);
+        std::vector<float> loop ((size_t) block, 0.0f); // what returns to the mic
+
+        for (int start = 0; start < n; start += block)
+        {
+            const int span = std::min (block, n - start);
+            std::vector<float> in ((size_t) span);
+
+            for (int i = 0; i < span; ++i)
+                in[(size_t) i] = source[(size_t) (start + i)] * 0.6f
+                               + loop[(size_t) i];
+
+            if (withEngine)
+                engine.process (in.data(), nullptr, span);
+
+            for (int i = 0; i < span; ++i)
+                out[(size_t) (start + i)] = in[(size_t) i];
+
+            // the processed block travels through the room and comes back
+            std::vector<float> fb ((size_t) span);
+
+            for (int i = 0; i < span; ++i)
+                fb[(size_t) i] = in[(size_t) i];
+
+            rig.process (fb, 0.60f);
+            loop.assign ((size_t) block, 0.0f);
+
+            for (int i = 0; i < span; ++i)
+                loop[(size_t) i] = fb[(size_t) i];
+        }
+
+        return out;
+    };
+
+    const auto open  = run (false);
+    const auto closed = run (true);
+
+    const int tail = (int) (sr * 1.0);
+    std::vector<float> openTail (open.end() - tail, open.end());
+    std::vector<float> closedTail (closed.end() - tail, closed.end());
+
+    // the comb mode does not have to sit exactly on f0: find the howl where it is
+    double howlFreq = f0;
+    double howlOpen = 0.0;
+
+    for (double f = f0 * 0.94; f <= f0 * 1.06; f += 2.0)
+    {
+        const double amp = toneAmplitude (openTail, f, sr);
+
+        if (amp > howlOpen)
+        {
+            howlOpen = amp;
+            howlFreq = f;
+        }
+    }
+
+    const double howlClosed = toneAmplitude (closedTail, howlFreq, sr);
+
+    double peakOpen = 0.0, peakClosed = 0.0;
+    for (float v : open)
+        peakOpen = std::max (peakOpen, (double) std::abs (v));
+    for (float v : closed)
+        peakClosed = std::max (peakClosed, (double) std::abs (v));
+
+    char buf[220];
+    std::snprintf (buf, sizeof buf, "f=%.0f Hz  howl ohne Plugin=%.3f  mit Plugin=%.3f  peak=%.2f/%.2f",
+                   howlFreq, howlOpen, howlClosed, peakOpen, peakClosed);
+
+    // the reference run proves the loop really feeds back above the threshold
+    check (howlOpen > 0.10, "ohne Plugin pfeift der Kreis", buf);
+    check (howlClosed < 0.10, "mit Plugin bleibt der Kreis stabil", buf);
+    check (peakClosed < 1.0, "kein Uebersteuern im geschlossenen Kreis", buf);
+}
+
 static void testMultipleHowls()
 {
     std::printf ("\nDrei gleichzeitige Koppelfrequenzen\n");
@@ -822,6 +963,7 @@ int main()
     testBypassIsExact();
     testSingleHowl();
     testResponseTime();
+    testClosedLoopStability();
     testMultipleHowls();
     testMusicOnlyNoFalsePositives();
     testDynamicRelease();

@@ -19,6 +19,23 @@ namespace
     {
         return 700.0 * (std::pow (10.0, m / 2595.0) - 1.0);
     }
+
+    // Notch depth for a track. A confirmed howl is cut only as deep as it
+    // stands out of the local floor (+4 dB margin). The onset lane stays well
+    // below that: it is a hunch, so it gets a shallow, wide cut that lowers the
+    // loop gain without dulling the voice, and the depth follows once the fine
+    // FFT and the tracker confirm the resonance.
+    inline float trackDepthDb (const Parameters& p, float prominence, bool preliminary) noexcept
+    {
+        const float limit  = std::max (6.0f, std::abs (p.depthDb));
+        const float needed = std::clamp (prominence + 4.0f, 6.0f, limit);
+
+        if (! preliminary)
+            return needed;
+
+        return std::min (needed, std::max (Engine::kOnsetDepthMinDb,
+                                           Engine::kOnsetDepthFraction * needed));
+    }
 }
 
 Engine::Engine()
@@ -237,7 +254,7 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
     {
         const int   span         = std::min (kSubBlock, numSamples - start);
         const float subSec       = (float) span / (float) sampleRate_;
-        const float engageCoeff  = 1.0f - std::exp (-subSec / 0.012f);
+        const float engageCoeff  = 1.0f - std::exp (-subSec / (0.001f * kEngageMs));
         const float releaseCoeff = 1.0f - std::exp (-subSec / 0.080f);
 
         int idx[kMaxNotches];
@@ -531,7 +548,7 @@ void Engine::analyzeFrame() noexcept
         floorDb_[(size_t) k] = count > 0 ? total / (float) count : -120.0f;
     }
 
-    // ---- significant peaks (used for candidate search and the harmonic check) ----
+    // ---- significant peaks (used for the harmonic check) ----
     struct Peak
     {
         float freq    = 0.0f;
@@ -556,7 +573,7 @@ void Engine::analyzeFrame() noexcept
 
     // A feedback howl is a single resonance. A played note almost always brings
     // its harmonic series along, so peaks with relatives at f/3..3f are music.
-    auto looksHarmonic = [&] (float freq, float level) -> bool
+    auto harmonicMatches = [&] (float freq, float level) -> int
     {
         int matches = 0;
 
@@ -574,8 +591,13 @@ void Engine::analyzeFrame() noexcept
                 ++matches;
         }
 
-        // one coincidental relation is not enough: real notes bring the series
-        return matches >= 2;
+        return matches;
+    };
+
+    // one coincidental relation is not enough: real notes bring the series
+    auto looksHarmonic = [&] (float freq, float level) -> bool
+    {
+        return harmonicMatches (freq, level) >= 2;
     };
 
     // ---- peak picking (with the optional AI band mask as extra evidence) ----
@@ -693,6 +715,8 @@ void Engine::analyzeFrame() noexcept
                     track.histCount    = 1;
                     for (float& h : track.levelHist)
                         h = cand.levelDb;
+                    for (float& h : track.relHist)
+                        h = cand.levelDb - rmsDb;
                     best = t;
                     break;
                 }
@@ -711,6 +735,7 @@ void Engine::analyzeFrame() noexcept
             track.aiConfidence += 0.35f * (cand.aiConfidence - track.aiConfidence);
 
             track.levelHist[(size_t) track.histPos] = cand.levelDb;
+            track.relHist[(size_t) track.histPos]   = cand.levelDb - rmsDb;
             track.histPos = (track.histPos + 1) % 32;
             track.histCount = std::min (track.histCount + 1, 32);
 
@@ -743,43 +768,68 @@ void Engine::analyzeFrame() noexcept
             continue;
         }
 
+        // growth over the last half of the attack window: a howl keeps
+        // climbing, a played note has settled by then
+        const int halfWindow = std::clamp (attackFrames / 2, 2, 32);
+        const float growth = track.histCount > halfWindow
+                               ? track.levelDb - track.levelHist[(size_t) ((track.histPos + 32 - halfWindow) % 32)]
+                               : 0.0f;
+
+        const bool rising = growth > 2.0f;
+
+        const float aboveProgramme = track.levelDb - rmsDb;
+        const int   relSpan = std::clamp (kOnsetRise, 1, 31);
+        const float relGrowth = track.histCount > relSpan
+                                  ? track.relHist[(size_t) ((track.histPos + 32 - 1) % 32)]
+                                      - track.relHist[(size_t) ((track.histPos + 32 - 1 - relSpan) % 32)]
+                                  : 0.0f;
+        const bool  strongPeak     = track.prominence >= params_.sensitivityDb + 15.0f;
+        const bool  musical        = looksHarmonic (track.freq, track.levelDb);
+        const bool  aiTrust        = aiOn && track.aiConfidence >= ai::kAiTrustThreshold;
+
+        // A howl either keeps climbing, stands far out of the mix, or the
+        // trained model is confident that this band is feedback.
+        const bool trusted = ! params_.musicGuard
+                          || aiTrust
+                          || (! musical && (rising || (strongPeak && aboveProgramme >= -6.0f)));
+
+        // Fast lane: dominant, climbing, clearly not a played note. The
+        // narrowness and harmonic checks have already rejected music, so
+        // cutting after a quarter of the attack time is safe here and is
+        // what makes the suppressor feel immediate on stage.
+        const bool urgent = ! musical
+                         && track.prominence >= params_.sensitivityDb + 12.0f
+                         && aboveProgramme >= 0.0f
+                         && track.rise > 2.0f;
+
+        const bool ready = track.evidence >= (float) attackFrames
+                        || (urgent && track.evidence >= (float) fastFrames);
+
         // ---- engage ----
-        if (track.notch < 0 && ! clearing_ && track.evidence >= (float) fastFrames)
+        if (! clearing_)
         {
-            // growth over the last half of the attack window: a howl keeps
-            // climbing, a played note has settled by then
-            const int halfWindow = std::clamp (attackFrames / 2, 2, 32);
-            const float growth = track.histCount > halfWindow
-                                   ? track.levelDb - track.levelHist[(size_t) ((track.histPos + 32 - halfWindow) % 32)]
-                                   : 0.0f;
-
-            const bool rising = growth > 2.0f;
-
-            const float aboveProgramme = track.levelDb - rmsDb;
-            const bool  strongPeak     = track.prominence >= params_.sensitivityDb + 15.0f;
-            const bool  musical        = looksHarmonic (track.freq, track.levelDb);
-            const bool  aiTrust        = aiOn && track.aiConfidence >= ai::kAiTrustThreshold;
-
-            // A howl either keeps climbing, stands far out of the mix, or the
-            // trained model is confident that this band is feedback.
-            const bool trusted = ! params_.musicGuard
-                              || aiTrust
-                              || (! musical && (rising || (strongPeak && aboveProgramme >= -6.0f)));
-
-            // Fast lane: dominant, climbing, clearly not a played note. The
-            // narrowness and harmonic checks have already rejected music, so
-            // cutting after a quarter of the attack time is safe here and is
-            // what makes the suppressor feel immediate on stage.
-            const bool urgent = ! musical
-                             && track.prominence >= params_.sensitivityDb + 12.0f
-                             && aboveProgramme >= 0.0f
-                             && track.rise > 2.0f;
-
-            const bool ready = track.evidence >= (float) attackFrames
-                            || (urgent && track.evidence >= (float) fastFrames);
-
             if (ready && trusted)
-                allocateNotch (t);
+            {
+                if (track.notch < 0)
+                    allocateNotch (t, false);
+
+                track.confirmed = true;
+            }
+            else if (track.notch < 0 && ! track.onsetTried
+                     && track.evidence >= (float) kOnsetFrames
+                     && ! musical
+                     && aboveProgramme >= -12.0f
+                     && relGrowth > 2.0f
+                     && track.prominence >= params_.sensitivityDb + 3.0f)
+            {
+                // Onset lane: act on the trajectory, not on the finished howl.
+                // A narrow, non-harmonic peak whose level is climbing relative
+                // to the programme (a steady musical peak does not do that) gets
+                // a shallow, wide cut after ~32 ms, which lowers the loop gain
+                // while the resonance is still building. Depth and Q follow as
+                // soon as the evidence is complete.
+                allocateNotch (t, true);
+            }
         }
 
         // ---- follow / release ----
@@ -788,7 +838,15 @@ void Engine::analyzeFrame() noexcept
             auto& notch = notches_[(size_t) track.notch];
             notch.levelDb = track.levelDb;
 
-            if (seen[t])
+            // A shallow onset cut that never turned into a real howl expires:
+            // it was a hunch, not a latched notch. The track itself stays alive
+            // so a steady resonance (a quiet one that only the AI mask lifts
+            // over the threshold, for instance) can still be confirmed by the
+            // regular path.
+            const bool preCutExpired = track.preCut && ! track.confirmed
+                                    && (frame - track.onsetFrame) > kOnsetHold;
+
+            if (seen[t] && ! preCutExpired)
             {
                 const float diff = track.freq - notch.freq;
                 if (std::abs (diff) > 2.0f)
@@ -796,6 +854,29 @@ void Engine::analyzeFrame() noexcept
 
                 if (params_.autoQ && track.q > 0.0f)
                     notch.q += 0.10f * (std::clamp (track.q, kMinAutoQ, kMaxAutoQ) - notch.q);
+
+                // A resonance that keeps climbing is not yet tamed: keep
+                // deepening until the loop gain is below one.
+                if (track.confirmed && track.rise > 1.0f)
+                    notch.boostDb = std::min (notch.boostDb + 1.5f, 12.0f);
+                else if (track.rise < 0.5f)
+                    notch.boostDb = std::max (notch.boostDb - 1.0f, 0.0f);
+
+                const float target = trackDepthDb (params_, track.prominence, ! track.confirmed);
+                const float limit  = std::max (6.0f, std::abs (params_.depthDb));
+                notch.targetDb = -std::min (target + notch.boostDb, limit);
+            }
+
+            if (preCutExpired)
+            {
+                notch.targetDb = 0.0f;
+
+                if (notch.gainDb > -0.1f)
+                {
+                    freeNotch (track.notch);
+                    track.notch = -1;
+                    track.preCut = false;
+                }
             }
 
             if (params_.mode == Mode::Dynamic
@@ -926,7 +1007,7 @@ void Engine::refineTracks() noexcept
     }
 }
 
-void Engine::allocateNotch (int trackIndex) noexcept
+void Engine::allocateNotch (int trackIndex, bool preliminary) noexcept
 {
     auto& track = tracks_[(size_t) trackIndex];
     const int maxNotches = std::clamp (params_.maxNotches, 1, (int) kMaxNotches);
@@ -940,6 +1021,14 @@ void Engine::allocateNotch (int trackIndex) noexcept
         if (std::abs (std::log2 (n.freq / std::max (track.freq, 1.0f))) < 0.03f)
         {
             track.notch = (int) (&n - notches_.data());
+
+            if (preliminary)
+            {
+                track.preCut    = true;
+                track.onsetTried = true;
+                track.onsetFrame = frameCount_;
+            }
+
             return;
         }
     }
@@ -996,8 +1085,8 @@ void Engine::allocateNotch (int trackIndex) noexcept
     // Adaptive attenuation: cut only as deep as this resonance actually stands
     // out of the local floor, plus a small margin. A fixed maximum cut on a peak
     // that barely crosses the threshold removes voice that never howled.
-    const float needed = track.prominence + 4.0f;
-    const float depth  = std::clamp (needed, 6.0f, std::abs (params_.depthDb));
+    const float depth = trackDepthDb (params_, track.prominence, preliminary);
+    const float qBasis = track.q > 0.0f ? track.q : params_.q;
 
     notch = Notch {};
     notch.active   = true;
@@ -1005,15 +1094,23 @@ void Engine::allocateNotch (int trackIndex) noexcept
     notch.gainDb   = 0.0f;
     notch.targetDb = -depth;
     notch.levelDb  = track.levelDb;
-    notch.q        = params_.autoQ
-                       ? std::clamp (track.q > 0.0f ? track.q : params_.q, kMinAutoQ, kMaxAutoQ)
-                       : params_.q;
+    notch.q        = preliminary
+                       ? std::clamp (qBasis * kOnsetQScale, 3.0f, 12.0f)
+                       : (params_.autoQ ? std::clamp (qBasis, kMinAutoQ, kMaxAutoQ)
+                                        : params_.q);
     notch.track    = trackIndex;
     notch.age      = frameCount_;
     notch.state[0].reset();
     notch.state[1].reset();
 
     track.notch = slot;
+
+    if (preliminary)
+    {
+        track.preCut    = true;
+        track.onsetTried = true;
+        track.onsetFrame = frameCount_;
+    }
 }
 
 void Engine::freeNotch (int notchIndex) noexcept

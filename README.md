@@ -108,8 +108,8 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
 
 * 2048-Punkt-FFT mit 256-Sample-Hop (5,33 ms Analyseintervall, 23 Hz
   Bin-Breite bei 48 kHz)
-* 4096-Punkt-Bestätigungs-FFT alle 4 Hops (~21 ms): verfeinert die Frequenz
-  (im Test 0,3 Hz Fehler bei 1237,4 Hz) und misst die Peak-Breite
+* 4096-Punkt-Bestätigungs-FFT alle 2 Hops (~11 ms): verfeinert die Frequenz
+  (im Test 0,06 Hz Fehler bei 1237,4 Hz) und misst die Peak-Breite
 * lokaler Spektralboden als 1/3-Oktav-Mittelwert, damit auch im vollen Mix ein
   schmaler Peak auffällt
 * Peak-Picking mit parabolischer Interpolation
@@ -118,9 +118,17 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
   es mit hoher Wahrscheinlichkeit ein Instrument und kein Feedback
 * **Wachstums-Test**: ein Howl baut sich über die Zeit auf, ein gehaltener Ton
   nicht; gemessen über die halbe Attack-Zeit
+* **Vorstufe (Onset-Spur)**: steigt ein schmaler, nicht-harmonischer Peak
+  gegenüber dem Programm um ≥ 2 dB in ~43 ms, wird nach ~32 ms ein flacher,
+  breiter Notch gesetzt (halbe Tiefe, Q × 0,6). Das bremst den Kreis, bevor der
+  Howl hörbar wird. Bleibt die Bestätigung aus, verschwindet die Kerbe nach
+  ~120 ms wieder – Musik bekommt keinen Dauer-Notch
 * **Schnellspur**: dominiert der Peak schon das Programm, liegt er deutlich über
   der Schwelle und steigt er noch, wird er nach einem Viertel der Attack-Zeit
-  gesetzt statt nach der vollen (im Test ~40 ms bis zur ersten Absenkung)
+  gesetzt statt nach der vollen
+* **Nachvertiefung**: steigt der Howl trotz Kerbe weiter, wird sie frame-weise
+  tiefer (bis zum Depth-Regler). So kommt auch ein Kreis mit hohem Gain zur Ruhe,
+  statt nur langsamer zu pfeifen
 * **ResonanceAI-Bandmaske** (optional): 64 Bänder × 256 Frames, asynchron im
   Worker-Thread berechnet, kann die Evidenz um bis zu +8 dB verstärken und bei
   ≥ 70 % Konfidenz den Music Guard überstimmen – aber nie eine Erkennung
@@ -135,7 +143,7 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
   breite Kerbe und damit keine Stimme mitnehmen
 * **adaptive Tiefe**: nur so tief wie nötig (Prominenz + 4 dB, begrenzt durch
   den Depth-Regler)
-* Tiefe bis −36 dB, Ein-/Ausblenden mit 12/80 ms; die Filterkoeffizienten
+* Tiefe bis −36 dB, Ein-/Ausblenden mit **5/80 ms**; die Filterkoeffizienten
   werden alle 32 Samples erneuert (schnell und trotzdem klickfrei)
 * Notches werden bei Bedarf nachgeführt (langsame Retune) und bei vollem
   Speicher nur dann ersetzt, wenn der alte Howl nicht mehr aktiv ist
@@ -424,8 +432,13 @@ Geprüft werden unter anderem:
 * drei gleichzeitige Howls (350 / 1450 / 3200 Hz) → drei Notches
 * 12 s realistisches Programmmaterial (Oberton-Instrumente, Akkordwechsel,
   Drums) → **keine** Fehlauslösung
+* Ansprechzeit: ein in 50 ms aufbauender Howl ist nach **60 ms** um 6 dB
+  abgesenkt
+* **geschlossener Kreis** (Mikro → Plugin → PA → Raumresonanz → Mikro) mit
+  2,4-fachem Loop-Gain (+7,6 dB über der Pfeifschwelle): ohne Plugin pfeift er
+  (0,25 Amplitude, Peak 1,10), mit Plugin bleibt er bei 0,000 (Peak 0,89)
 * Dynamic-Modus gibt den Notch frei, wenn die Kopplung weg ist
-* 4096er-Bestätigung: 1237,4 Hz auf **0,3 Hz** genau, Auto-Q im Bereich 6–32
+* 4096er-Bestätigung: 1237,4 Hz auf **0,06 Hz** genau, Auto-Q im Bereich 10–30
 * Extremwerte (12 Notches, −36 dB, Q 48, 96 kHz) bleiben stabil und endlich
 * 64 × 256-Patch: Revision, Wertebereich 0…1, Signalanteil
 * Masken-Vertrag: frische Maske wird übernommen, Modell und Konfidenz gemeldet
@@ -434,7 +447,7 @@ Geprüft werden unter anderem:
 * Built-in-Maske über den Worker-Pfad auf 12 s Musik → **keine** Fehlauslösung
 * Reset entfernt alle Notches
 
-Aktueller Stand: **37 Checks, 0 Fehler**.
+Aktueller Stand: **42 Checks, 0 Fehler**.
 
 ---
 

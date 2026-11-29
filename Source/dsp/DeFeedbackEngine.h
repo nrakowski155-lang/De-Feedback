@@ -66,7 +66,11 @@ struct AiState
 //   4. 4096 pt confirmation FFT: exact frequency and measured peak width
 //      (the width drives the automatic notch Q, the 12 notches are dynamic)
 //   5. multi-frame tracker: persistence + rising envelope => feedback, not a note
-//   6. one peaking notch per detected frequency, linked stereo
+//   6. onset lane: a narrow, non-harmonic peak that climbs relative to the
+//      programme is cut shallowly and widely after ~32 ms, then released again
+//      after ~120 ms if it never confirms (music gets no lasting notch)
+//   7. one peaking notch per detected frequency, linked stereo, deepened while
+//      the howl keeps climbing
 //
 // AI path (optional, asynchronous):
 //   * the engine publishes a 64 x 256 log-band patch (seqlock, no allocation)
@@ -91,8 +95,20 @@ public:
     static constexpr int kMaxTracks   = 32;
     static constexpr int kMaxNotches  = 12;
     static constexpr int kDisplayBins = 1024;
-    static constexpr int kConfirmEvery = 4;            // ~21 ms at 48 kHz: exact
+    static constexpr int kConfirmEvery = 2;            // ~11 ms at 48 kHz: exact
                                                        // frequency and Q early
+    static constexpr int kOnsetFrames  = 6;            // ~32 ms: first, shallow cut
+                                                       // while the howl is still
+                                                       // building (see analyzeFrame)
+    static constexpr int kOnsetRise    = 8;            // frames for the relative
+                                                       // growth of the onset lane
+    static constexpr int kOnsetHold   = 22;            // ~120 ms: a hunch that is
+                                                       // not confirmed is released
+    static constexpr float kOnsetDepthMinDb = 5.0f;
+    static constexpr float kOnsetDepthFraction = 0.5f;
+    static constexpr float kOnsetQScale = 0.6f;        // wide + shallow: covers the
+                                                       // coarse onset frequency
+    static constexpr float kEngageMs   = 5.0f;         // gain ramp of the notch
     static constexpr float kMinAutoQ   = 10.0f;        // narrow, voice-safe notches
     static constexpr float kMaxAutoQ   = 30.0f;
 
@@ -148,9 +164,14 @@ private:
         float q            = 0.0f; // measured peak Q (0 = not measured yet)
         float aiConfidence = 0.0f;
         bool  grown        = false;
+        bool  confirmed    = false; // full evidence, depth may go to the maximum
+        bool  preCut       = false; // cut started on the onset lane
+        bool  onsetTried   = false; // one shallow cut per track is enough
+        int   onsetFrame   = 0;
         int   lastSeen     = 0;
         int   notch        = -1;
         float levelHist[32] {};
+        float relHist[32] {}; // level relative to the programme, same ring
         int   histPos      = 0;
         int   histCount    = 0;
     };
@@ -163,6 +184,7 @@ private:
         float targetDb   = 0.0f;
         float levelDb    = -120.0f;
         float q          = 16.0f;
+        float boostDb    = 0.0f; // extra depth while the howl keeps climbing
         int   track      = -1;
         int64_t age      = 0;
         BiquadCoeffs coeffs;
@@ -183,7 +205,7 @@ private:
     void fillPatchFrame() noexcept;
     void publishPatch() noexcept;
     void absorbAiMasks() noexcept;
-    void allocateNotch (int trackIndex) noexcept;
+    void allocateNotch (int trackIndex, bool preliminary) noexcept;
     void freeNotch (int notchIndex) noexcept;
     void publishSnapshot() noexcept;
 

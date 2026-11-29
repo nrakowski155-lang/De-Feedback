@@ -20,7 +20,7 @@ synthesize.py  →  train.py  →  export_coreml.py  →  benchmark_coreml.py
 |---|---|
 | Sample rate | 48 kHz |
 | Analysis FFT | 2048 pt Hann, hop 256 → 5.33 ms |
-| Confirmation FFT | 4096 pt, every 16 hops (~85 ms) |
+| Confirmation FFT | 4096 pt, every 2 hops (~11 ms) |
 | Bands | 64 mel bands, 100 Hz – 16 kHz |
 | Band value | max dB of the band's FFT bins, clamped −100…0 dBFS |
 | Normalisation | `(dB + 100) / 100`, i.e. 0…1 |
@@ -118,7 +118,7 @@ programme material" case; the model must not make that worse.
 | Model size | < 10 MB | ~2.4 MB FP16 weights |
 | Inference p95 | < 10 ms | **not measured** – run `benchmark_coreml.py` on the M3 |
 | Memory | < 150 MB runtime | **not measured** |
-| Detection latency | < 100 ms where acoustically possible | DSP: 2048 pt window + attack (default 60 ms, min 10 ms, a dominant climbing howl is cut after a quarter of it); AI adds one patch interval (~85 ms) |
+| Detection latency | < 100 ms where acoustically possible | DSP: 2048 pt window, onset lane cuts a climbing non-harmonic peak after ~32 ms (half depth, withdrawn after 120 ms if unconfirmed), full depth after the attack (default 60 ms); AI adds one patch interval (~85 ms) |
 | Added DSP latency | 0 samples | by design, causal filters, no lookahead |
 
 The output of `benchmark_coreml.py` on the target machine belongs in the
