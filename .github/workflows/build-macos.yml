@@ -151,6 +151,22 @@ jobs:
             pkgutil --payload-files "$pkg" 2>/dev/null | sed -n '1,8p' || true
           done
 
+      - name: Verify installer and uninstaller packages
+        run: |
+          installer="$(ls artifacts/De-Feedback-[0-9]*.pkg | head -n 1)"
+          uninstaller="$(ls artifacts/De-Feedback-Uninstall-*.pkg | head -n 1)"
+          sudo installer -pkg "${installer}" -target /
+          test -d "/Library/Audio/Plug-Ins/Components/De-Feedback.component"
+          test -d "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
+          sudo installer -pkg "${uninstaller}" -target /
+          test ! -e "/Library/Audio/Plug-Ins/Components/De-Feedback.component"
+          test ! -e "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
+          if pkgutil --pkgs | grep -qx "com.defeedback.plugin.installer"; then
+            echo "::error::installer receipt survived the uninstaller package"
+            exit 1
+          fi
+          echo "installer and uninstaller packages work"
+
       - name: Build bootstrap installer package
         run: ./scripts/build-bootstrap-pkg.sh --out artifacts
 

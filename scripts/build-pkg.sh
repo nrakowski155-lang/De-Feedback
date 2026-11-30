@@ -196,9 +196,35 @@ printf '\nInstaller:  %s\n' "${INSTALLER_PKG}"
 if [ "${BUILD_UNINSTALLER}" -eq 1 ]; then
     cat > "${SCRIPTS_UNINSTALL}/postinstall" <<'POSTUNINSTALL'
 #!/bin/sh
-rm -rf "/Library/Audio/Plug-Ins/Components/De-Feedback.component"
-rm -rf "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
-killall -9 AudioComponentRegistrar 2>/dev/null || true
+# Remove De-Feedback from the system-wide and from the per-user plug-in
+# folders, then forget the installer receipts. Runs as root from Installer.
+
+set -u
+
+remove_bundle() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        /bin/rm -rf "$1"
+        printf 'entfernt: %s\n' "$1"
+    fi
+}
+
+# system-wide installation created by De-Feedback.pkg / the bootstrap package
+remove_bundle "/Library/Audio/Plug-Ins/Components/De-Feedback.component"
+remove_bundle "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
+
+# per-user installation created by scripts/install-macos.sh
+for home in /Users/*; do
+    [ -d "${home}" ] || continue
+    remove_bundle "${home}/Library/Audio/Plug-Ins/Components/De-Feedback.component"
+    remove_bundle "${home}/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
+done
+
+# Forget the receipts so Installer and pkgutil no longer list De-Feedback.
+for receipt in com.defeedback.plugin.installer com.defeedback.bootstrap; do
+    /usr/sbin/pkgutil --forget "${receipt}" >/dev/null 2>&1 || true
+done
+
+/usr/bin/killall -9 AudioComponentRegistrar 2>/dev/null || true
 exit 0
 POSTUNINSTALL
     chmod +x "${SCRIPTS_UNINSTALL}/postinstall"

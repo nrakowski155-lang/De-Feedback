@@ -31,6 +31,15 @@ GitHub-Release, prüft die SHA-256-Summen und installiert beide unter
 `/Library/Audio/Plug-Ins/…`. Es enthält selbst keine Plug-ins und bleibt daher
 nur wenige Kilobyte groß.
 
+**Wieder deinstallieren:** [De-Feedback-Uninstall.pkg herunterladen](https://github.com/nrakowski155-lang/De-Feedback/releases/latest/download/De-Feedback-Uninstall.pkg)
+
+Öffnen, installieren (Administratorpasswort), fertig. Das Paket entfernt AU und
+VST3 aus `/Library/Audio/Plug-Ins/…`, räumt zusätzliche Benutzerkopien unter
+`~/Library/Audio/Plug-Ins/…` ab und vergisst die Installer-Einträge, damit das
+Plugin auch in keiner Plugin-Liste mehr auftaucht. Das trainierte Modell unter
+`~/Library/Application Support/ResonanceAI/` bleibt als Nutzerdatum erhalten.
+Danach Logic Pro neu starten.
+
 > ### Wenn der Link 404 meldet
 >
 > GitHub antwortet mit **404 auf alles**, was in einem **privaten** Repository
@@ -292,9 +301,15 @@ sudo installer -pkg dist/De-Feedback-1.1.0.pkg -target /
 ```
 
 Das Installer-Paket legt AU und VST3 systemweit unter
-`/Library/Audio/Plug-Ins/…` ab, das payload-free Deinstaller-Paket entfernt
-beide wieder. Mit `--sign "Developer ID Installer: …"` werden die Pakete
-signiert; ohne Zertifikat sind sie unsigniert (lokal trotzdem installierbar).
+`/Library/Audio/Plug-Ins/…` ab. Das Deinstaller-Paket entfernt beide wieder,
+inklusive Benutzerkopien und Installer-Einträgen:
+
+```bash
+sudo installer -pkg dist/De-Feedback-Uninstall-1.1.0.pkg -target /
+```
+
+Mit `--sign "Developer ID Installer: …"` werden die Pakete signiert; ohne
+Zertifikat sind sie unsigniert (lokal trotzdem installierbar).
 
 **Deinstallieren:**
 
