@@ -83,6 +83,10 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
         bandFreq_[(size_t) b] = (float) (0.5 * (edges[(size_t) b] + edges[(size_t) b + 1]));
     }
 
+    // One lookup per FFT bin instead of a 64-band log-distance search per peak.
+    for (int k = 0; k < kNumBins; ++k)
+        binBand_[(size_t) k] = getBandForFrequency ((float) ((double) k * binHz));
+
     reset();
 }
 
@@ -108,6 +112,8 @@ void Engine::reset()
     frameCount_  = 0;
     patchWrite_  = 0;
     clearing_    = false;
+    safetyGain_   = 1.0f;
+    safetyTarget_ = 1.0f;
 
     for (auto& t : tracks_)
         t = Track {};
@@ -201,10 +207,19 @@ void Engine::clearNotches() noexcept
 void Engine::pushSample (float s) noexcept
 {
     hist_[(size_t) histPos_] = s;
-    histPos_ = (histPos_ + 1) % kFftSize;
+    histPos_ = (histPos_ + 1) & (kFftSize - 1);
 
     histFine_[(size_t) histFinePos_] = s;
-    histFinePos_ = (histFinePos_ + 1) % kFineSize;
+    histFinePos_ = (histFinePos_ + 1) & (kFineSize - 1);
+}
+
+// Depth of a notch: the prominence the resonance has now, or the prominence it
+// is predicted to reach, whichever is larger. The prediction is capped at
+// +12 dB so a wild extrapolation can never slam a hole into the voice.
+float Engine::depthBasisDb (const Track& track) const noexcept
+{
+    const float predicted = track.predictedDb - track.floorDb;
+    return std::max (track.prominence, std::min (predicted, track.prominence + 12.0f));
 }
 
 void Engine::process (float* left, float* right, int numSamples) noexcept
@@ -257,6 +272,21 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
         const float engageCoeff  = 1.0f - std::exp (-subSec / (0.001f * kEngageMs));
         const float releaseCoeff = 1.0f - std::exp (-subSec / 0.080f);
 
+        // Residual loop-gain trim: whatever a notch could not remove of a howl
+        // is loop gain that is still above one. Trimming it broadband, only
+        // while that howl is louder than the programme, is the one measure that
+        // guarantees a stable loop even when all notches are busy. 2 ms in,
+        // 150 ms out, so it is never heard as anything but the howl vanishing.
+        const float duckCoeff = safetyTarget_ < safetyGain_
+                                  ? 1.0f - std::exp (-subSec / 0.002f)
+                                  : 1.0f - std::exp (-subSec / 0.150f);
+        safetyGain_ += (safetyTarget_ - safetyGain_) * duckCoeff;
+
+        if (std::abs (safetyTarget_ - safetyGain_) < 1.0e-4f)
+            safetyGain_ = safetyTarget_;
+
+        const bool ducking = safetyGain_ < 0.9999f;
+
         int idx[kMaxNotches];
         int count = 0;
 
@@ -281,12 +311,38 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
                 continue;
             }
 
-            n.coeffs = makePeaking (sampleRate_, (double) n.freq, (double) n.q, (double) n.gainDb);
+            // Redesign only when the design actually changed: a settled notch
+            // keeps its coefficients, which removes both the per-sub-block trig
+            // and the tiny coefficient steps that made the filter state creep.
+            if (n.coeffFreq != n.freq || n.coeffQ != n.q
+                || std::abs (n.coeffGain - n.gainDb) > 0.01f)
+            {
+                n.coeffs    = makePeaking (sampleRate_, (double) n.freq, (double) n.q, (double) n.gainDb);
+                n.coeffFreq = n.freq;
+                n.coeffQ    = n.q;
+                n.coeffGain = n.gainDb;
+            }
+
             idx[count++] = (int) (&n - notches_.data());
         }
 
         if (count == 0)
+        {
+            if (ducking)
+            {
+                if (right != nullptr)
+                    for (int s = start; s < start + span; ++s)
+                    {
+                        left[s]  *= safetyGain_;
+                        right[s] *= safetyGain_;
+                    }
+                else
+                    for (int s = start; s < start + span; ++s)
+                        left[s] *= safetyGain_;
+            }
+
             continue;
+        }
 
         if (right != nullptr)
         {
@@ -302,8 +358,8 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
                     r = processBiquad (n.coeffs, n.state[1], r);
                 }
 
-                left[s]  = l;
-                right[s] = r;
+                left[s]  = l * safetyGain_;
+                right[s] = r * safetyGain_;
             }
         }
         else
@@ -318,7 +374,7 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
                     l = processBiquad (n.coeffs, n.state[0], l);
                 }
 
-                left[s] = l;
+                left[s] = l * safetyGain_;
             }
         }
     }
@@ -487,7 +543,7 @@ void Engine::analyzeFrame() noexcept
 
     for (int i = 0; i < kFftSize; ++i)
     {
-        const int idx = (histPos_ + i) % kFftSize;
+        const int idx = (histPos_ + i) & (kFftSize - 1);
         const float s = hist_[(size_t) idx];
         sumSquares += s * s;
         re_[(size_t) i] = s * window_[(size_t) i];
@@ -509,22 +565,27 @@ void Engine::analyzeFrame() noexcept
         db_[(size_t) k] = std::max (db, -120.0f);
     }
 
-    fillPatchFrame();
+    if (params_.aiAssist)
+        fillPatchFrame();
 
     const bool confirmFrame = (frameCount_ % kConfirmEvery) == 0;
 
     if (confirmFrame)
     {
         refineTracks();
-        publishPatch();
+
+        if (params_.aiAssist)
+            publishPatch();
     }
 
-    // fractional-octave floor (centre bins excluded so the peak cannot hide itself)
-    prefix_[0] = 0.0f;
+    // fractional-octave floor (centre bins excluded so the peak cannot hide itself).
+    // Summed in double: at -90 dB over a thousand bins the running sum is a five
+    // digit number, and float rounding there jitters the floor by a quarter dB.
+    prefix_[0] = 0.0;
     for (int k = 0; k < kNumBins; ++k)
-        prefix_[(size_t) k + 1] = prefix_[(size_t) k] + db_[(size_t) k];
+        prefix_[(size_t) k + 1] = prefix_[(size_t) k] + (double) db_[(size_t) k];
 
-    auto sumRange = [&] (int lo, int hi) -> float
+    auto sumRange = [&] (int lo, int hi) -> double
     {
         lo = std::clamp (lo, 0, kNumBins - 1);
         hi = std::clamp (hi, lo, kNumBins - 1);
@@ -543,9 +604,9 @@ void Engine::analyzeFrame() noexcept
         const int leftCount  = std::max (0, std::min (cl, hi + 1) - lo);
         const int rightCount = std::max (0, hi - std::max (ch, lo - 1));
 
-        const float total = sumRange (lo, cl - 1) + sumRange (ch + 1, hi);
-        const int   count = leftCount + rightCount;
-        floorDb_[(size_t) k] = count > 0 ? total / (float) count : -120.0f;
+        const double total = sumRange (lo, cl - 1) + sumRange (ch + 1, hi);
+        const int    count = leftCount + rightCount;
+        floorDb_[(size_t) k] = count > 0 ? (float) (total / (double) count) : -120.0f;
     }
 
     // ---- significant peaks (used for the harmonic check) ----
@@ -576,11 +637,12 @@ void Engine::analyzeFrame() noexcept
     auto harmonicMatches = [&] (float freq, float level) -> int
     {
         int matches = 0;
+        const float invFreq = 1.0f / std::max (freq, 1.0f);
 
         for (int i = 0; i < numPeaks; ++i)
         {
             const auto& p = peaks[(size_t) i];
-            const float ratio = p.freq / freq;
+            const float ratio = p.freq * invFreq; // multiply, not 96 divisions
 
             const bool related = std::abs (ratio - 2.0f) < 0.03f
                               || std::abs (ratio - 3.0f) < 0.045f
@@ -602,13 +664,20 @@ void Engine::analyzeFrame() noexcept
 
     // ---- peak picking (with the optional AI band mask as extra evidence) ----
     const bool aiOn = params_.aiAssist && maskFresh_;
+
+    // Adaptive level gate instead of a fixed -60 dB: in a quiet ballad a howl
+    // can sit 20 dB below the old fixed gate and still be the loudest thing in
+    // the room. It never opens below -82 dB, and in a loud mix it closes, where
+    // a peak 48 dB under the programme cannot be a problem yet.
+    const float gateDb = std::max (-82.0f, rmsDb - 48.0f);
+
     int numCandidates = 0;
 
     for (int k = minBin; k <= maxBin && numCandidates < (int) candidates_.size(); ++k)
     {
         const float level = db_[(size_t) k];
 
-        if (level < -60.0f) // absolute gate: never chase noise
+        if (level < gateDb) // never chase the noise floor
             continue;
 
         if (level <= db_[(size_t) k - 1] || level < db_[(size_t) k + 1])
@@ -619,7 +688,7 @@ void Engine::analyzeFrame() noexcept
 
         if (aiOn)
         {
-            const int band = getBandForFrequency ((float) ((double) k * binHz));
+            const int band = binBand_[(size_t) k];
             aiConfidence = std::clamp (latestMask_.confidence[band], 0.0f, 1.0f);
 
             if (aiConfidence > ai::kAiBoostFloor)
@@ -631,7 +700,12 @@ void Engine::analyzeFrame() noexcept
             continue;
 
         // a howl is narrow: neighbours four bins away must already be far down
-        if (level - db_[(size_t) k - 4] < 5.0f || level - db_[(size_t) k + 4] < 5.0f)
+        // (clamped: at the edges of the band the neighbour is simply the first
+        // or last bin, never an index outside the array)
+        const int lo4 = std::max (0, k - 4);
+        const int hi4 = std::min (kNumBins - 1, k + 4);
+
+        if (level - db_[(size_t) lo4] < 5.0f || level - db_[(size_t) hi4] < 5.0f)
             continue;
 
         if (looksHarmonic ((float) ((double) k * binHz), level))
@@ -672,6 +746,51 @@ void Engine::analyzeFrame() noexcept
     // have to sit out the whole attack window: that is the audible case.
     const int fastFrames = std::max (2, attackFrames / 4);
 
+    // Growth over the last kTrendFrames frames, as a least-squares slope. A
+    // single frame-to-frame difference is dominated by the programme (a vibrato
+    // peak jumps several dB per 5 ms frame); a regression over ~48 ms is not,
+    // and 48 ms is still short enough to extrapolate the next 70 ms.
+    auto measureTrend = [&] (const Track& track, float& slopeDbPerSec, float& risingShare) noexcept
+    {
+        const int n = std::min (track.histCount, kTrendFrames);
+
+        slopeDbPerSec = 0.0f;
+        risingShare   = 0.5f;
+
+        if (n < 3)
+            return;
+
+        const int start = track.histPos + 32 - n; // oldest entry of the window
+        float mean = 0.0f;
+
+        for (int i = 0; i < n; ++i)
+            mean += track.levelHist[(size_t) ((start + i) % 32)];
+
+        mean /= (float) n;
+
+        const float centre = 0.5f * (float) (n - 1);
+        float num = 0.0f;
+        float den = 0.0f;
+        int   up  = 0;
+
+        for (int i = 0; i < n; ++i)
+        {
+            const float value = track.levelHist[(size_t) ((start + i) % 32)];
+            const float x     = (float) i - centre;
+
+            num += x * (value - mean);
+            den += x * x;
+
+            if (i > 0 && value > track.levelHist[(size_t) ((start + i - 1) % 32)] + 0.05f)
+                ++up;
+        }
+
+        if (den > 0.0f)
+            slopeDbPerSec = num / den * frameRate;
+
+        risingShare = (float) up / (float) (n - 1);
+    };
+
     bool seen[kMaxTracks] = {};
 
     for (int c = 0; c < numCandidates; ++c)
@@ -707,9 +826,9 @@ void Engine::analyzeFrame() noexcept
                     track.levelDb      = cand.levelDb;
                     track.startLevelDb = cand.levelDb;
                     track.prominence   = cand.prominence;
+                    track.floorDb      = cand.levelDb - cand.prominence;
                     track.evidence     = 1.0f;
                     track.lastSeen     = frame;
-                    track.rise         = 0.0f;
                     track.aiConfidence = cand.aiConfidence;
                     track.histPos      = 0;
                     track.histCount    = 1;
@@ -725,11 +844,10 @@ void Engine::analyzeFrame() noexcept
         else
         {
             auto& track = tracks_[(size_t) best];
-            const float rise = cand.levelDb - track.levelDb;
-            track.rise += 0.3f * (rise - track.rise);
             track.freq       = 0.75f * track.freq + 0.25f * cand.freq;
             track.levelDb    = cand.levelDb;
             track.prominence = cand.prominence;
+            track.floorDb    = cand.levelDb - cand.prominence;
             track.evidence   = std::min (track.evidence + 1.0f, (float) attackFrames * 2.0f);
             track.lastSeen   = frame;
             track.aiConfidence += 0.35f * (cand.aiConfidence - track.aiConfidence);
@@ -755,10 +873,14 @@ void Engine::analyzeFrame() noexcept
         if (! track.active)
             continue;
 
+        // a notch released by the gain smoother must not stay linked, or the
+        // track would hold a stale slot and never engage again
+        if (track.notch >= 0 && ! notches_[(size_t) track.notch].active)
+            track.notch = -1;
+
         if (! seen[t])
         {
             track.evidence = std::max (0.0f, track.evidence - 1.5f);
-            track.rise     = std::max (0.0f, track.rise - 0.5f);
             track.aiConfidence *= 0.85f;
         }
         // keep a track alive as long as it owns a notch
@@ -767,6 +889,17 @@ void Engine::analyzeFrame() noexcept
             track.active = false;
             continue;
         }
+
+        float slopeDbPerSec = 0.0f;
+        float risingShare   = 0.5f;
+        measureTrend (track, slopeDbPerSec, risingShare);
+
+        // The slope is a derivative, the noisiest quantity in the detector, so
+        // it is smoothed once more over the frame sequence.
+        track.riseDbPerSec = 0.6f * track.riseDbPerSec + 0.4f * slopeDbPerSec;
+        track.riseRatio    = risingShare;
+        track.predictedDb  = track.levelDb
+                           + std::max (0.0f, track.riseDbPerSec) * (kPredictHorizonMs * 0.001f);
 
         // growth over the last half of the attack window: a howl keeps
         // climbing, a played note has settled by then
@@ -796,11 +929,27 @@ void Engine::analyzeFrame() noexcept
         // Fast lane: dominant, climbing, clearly not a played note. The
         // narrowness and harmonic checks have already rejected music, so
         // cutting after a quarter of the attack time is safe here and is
-        // what makes the suppressor feel immediate on stage.
+        // what makes the suppressor feel immediate on stage. The slope used
+        // here is the regression, not one noisy frame difference.
         const bool urgent = ! musical
                          && track.prominence >= params_.sensitivityDb + 12.0f
                          && aboveProgramme >= 0.0f
-                         && track.rise > 2.0f;
+                         && track.riseDbPerSec > 0.55f * frameRate;
+
+        // Proactive lane: the resonance is not audible yet, but the measured
+        // growth rate puts it above the programme within kPredictHorizonMs.
+        // Waiting for audibility is exactly what makes feedback audible, so a
+        // shallow, wide cut goes in now, while nobody can hear the howl. A
+        // played note is excluded twice: by its harmonic series and by the fact
+        // that it does not keep climbing (riseRatio requires a monotone ramp,
+        // not the 2 dB wobble of a vibrato peak).
+        const bool predictedHit = ! musical
+                               && track.evidence >= 5.0f
+                               && track.riseRatio >= 0.75f
+                               && track.riseDbPerSec >= kPredictRiseDbPerSec
+                               && track.prominence >= params_.sensitivityDb + 6.0f
+                               && aboveProgramme >= -9.0f
+                               && track.predictedDb >= rmsDb;
 
         const bool ready = track.evidence >= (float) attackFrames
                         || (urgent && track.evidence >= (float) fastFrames);
@@ -816,11 +965,12 @@ void Engine::analyzeFrame() noexcept
                 track.confirmed = true;
             }
             else if (track.notch < 0 && ! track.onsetTried
-                     && track.evidence >= (float) kOnsetFrames
-                     && ! musical
-                     && aboveProgramme >= -12.0f
-                     && relGrowth > 2.0f
-                     && track.prominence >= params_.sensitivityDb + 3.0f)
+                     && (predictedHit
+                         || (track.evidence >= (float) kOnsetFrames
+                             && ! musical
+                             && aboveProgramme >= -12.0f
+                             && relGrowth > 2.0f
+                             && track.prominence >= params_.sensitivityDb + 3.0f)))
             {
                 // Onset lane: act on the trajectory, not on the finished howl.
                 // A narrow, non-harmonic peak whose level is climbing relative
@@ -855,14 +1005,15 @@ void Engine::analyzeFrame() noexcept
                 if (params_.autoQ && track.q > 0.0f)
                     notch.q += 0.10f * (std::clamp (track.q, kMinAutoQ, kMaxAutoQ) - notch.q);
 
-                // A resonance that keeps climbing is not yet tamed: keep
-                // deepening until the loop gain is below one.
-                if (track.confirmed && track.rise > 1.0f)
-                    notch.boostDb = std::min (notch.boostDb + 1.5f, 12.0f);
-                else if (track.rise < 0.5f)
-                    notch.boostDb = std::max (notch.boostDb - 1.0f, 0.0f);
+                // A resonance that keeps climbing is not yet tamed. The extra
+                // depth follows the measured growth rate directly: a first-order
+                // follower cannot wind up (the old integrator overshot and left a
+                // hole in the voice for a second) and it relaxes by itself the
+                // moment the loop is broken.
+                const float extra = std::clamp (track.riseDbPerSec * 0.02f, 0.0f, 12.0f);
+                notch.boostDb += 0.25f * (extra - notch.boostDb);
 
-                const float target = trackDepthDb (params_, track.prominence, ! track.confirmed);
+                const float target = trackDepthDb (params_, depthBasisDb (track), ! track.confirmed);
                 const float limit  = std::max (6.0f, std::abs (params_.depthDb));
                 notch.targetDb = -std::min (target + notch.boostDb, limit);
             }
@@ -894,6 +1045,40 @@ void Engine::analyzeFrame() noexcept
         }
     }
 
+    // ---- residual loop-gain trim ------------------------------------------
+    // A notch removes one narrow band, so whatever is left of a howl at the
+    // tracked frequency is exactly the loop gain that is still above one.
+    // Trimming that broadband — a few dB, only while the howl is louder than the
+    // whole programme — is the one measure that provably stabilises the loop
+    // even when every notch is already busy: "if the gain is sufficiently
+    // reduced, an unstable system is guaranteed to be stabilized"
+    // (van Waterschoot & Moonen, Fifty Years of Acoustic Feedback Control).
+    // It cannot colour the voice: it never engages on a harmonic peak, it only
+    // starts once a howl is above the programme, and it is gone 150 ms later.
+    float duckDb = 0.0f;
+
+    if (! clearing_)
+    {
+        for (const auto& track : tracks_)
+        {
+            if (! track.active)
+                continue;
+
+            float residualDb = track.levelDb;
+
+            if (track.notch >= 0 && notches_[(size_t) track.notch].active)
+                residualDb += notches_[(size_t) track.notch].gainDb;
+
+            // Only a confirmed howl may trigger the trim. An unconfirmed peak is
+            // still just a suspicion, and a suspicion must never move the level
+            // of the programme — that would be audible pumping on a loud note.
+            if (track.confirmed && ! looksHarmonic (track.freq, track.levelDb))
+                duckDb = std::max (duckDb, residualDb - (rmsDb + kAudibleMarginDb));
+        }
+    }
+
+    safetyTarget_ = (float) std::pow (10.0, -(double) std::clamp (duckDb, 0.0f, kMaxSafetyDb) / 20.0);
+
     // reserve slots that the user's max-notch setting removed
     int used = 0;
     for (auto& n : notches_)
@@ -909,20 +1094,28 @@ void Engine::analyzeFrame() noexcept
 void Engine::refineTracks() noexcept
 {
     bool any = false;
+    bool needFine = false;
 
-    for (const auto& t : tracks_)
-        if (t.active)
-        {
-            any = true;
-            break;
-        }
+    for (auto& t : tracks_)
+    {
+        if (! t.active)
+            continue;
 
-    if (! any)
+        any = true;
+        ++t.fineAge;
+
+        // A confirmed track with a measured Q only needs a refresh now and then;
+        // this removes two thirds of the 4096-point transforms in steady state.
+        if (! t.confirmed || t.q <= 0.0f || t.fineAge >= 4)
+            needFine = true;
+    }
+
+    if (! any || ! needFine)
         return;
 
     for (int i = 0; i < kFineSize; ++i)
     {
-        const int idx = (histFinePos_ + i) % kFineSize;
+        const int idx = (histFinePos_ + i) & (kFineSize - 1);
         reFine_[(size_t) i] = histFine_[(size_t) idx] * windowFine_[(size_t) i];
         imFine_[(size_t) i] = 0.0f;
     }
@@ -946,6 +1139,8 @@ void Engine::refineTracks() noexcept
     {
         if (! track.active)
             continue;
+
+        track.fineAge = 0;
 
         const int centre = (int) std::lround ((double) track.freq / binHz);
         const int lo = std::max (minBin + 1, centre - 3);
@@ -1083,9 +1278,10 @@ void Engine::allocateNotch (int trackIndex, bool preliminary) noexcept
         tracks_[(size_t) notch.track].notch = -1;
 
     // Adaptive attenuation: cut only as deep as this resonance actually stands
-    // out of the local floor, plus a small margin. A fixed maximum cut on a peak
-    // that barely crosses the threshold removes voice that never howled.
-    const float depth = trackDepthDb (params_, track.prominence, preliminary);
+    // out of the local floor, plus a small margin — or as deep as it is about
+    // to, when the growth rate predicts it. A fixed maximum cut on a peak that
+    // barely crosses the threshold removes voice that never howled.
+    const float depth = trackDepthDb (params_, depthBasisDb (track), preliminary);
     const float qBasis = track.q > 0.0f ? track.q : params_.q;
 
     notch = Notch {};

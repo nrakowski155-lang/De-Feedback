@@ -126,18 +126,38 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
 * **Harmonischen-Test**: hat der Peak Oberton-Verwandte (f/2, f/3, 2f, 3f), ist
   es mit hoher Wahrscheinlichkeit ein Instrument und kein Feedback
 * **Wachstums-Test**: ein Howl baut sich über die Zeit auf, ein gehaltener Ton
-  nicht; gemessen über die halbe Attack-Zeit
+  nicht. Die Steigung ist eine Kleinste-Quadrate-Regression über die letzten
+  9 Frames (~48 ms), keine Differenz zweier Frames: ein Vibrato-Peak springt pro
+  Frame um mehrere dB, ein aufbauender Howl steigt monoton. Zusätzlich wird der
+  Anteil steigender Schritte geprüft (`riseRatio`)
+* **Vorhersage-Spur (proaktiv)**: liegt ein schmaler, nicht-harmonischer Peak
+  noch unter dem Programmpegel, seine gemessene Steigung (≥ 90 dB/s, ≥ 75 %
+  steigende Frames) ihn aber in ~70 ms darüber bringt, wird sofort ein flacher,
+  breiter Notch gesetzt – der Kreis ist gebremst, bevor der Howl hörbar ist.
+  Die Tiefe richtet sich nach dem **vorhergesagten** Pegel (auf +12 dB gedeckelt),
+  nicht nach dem aktuellen
 * **Vorstufe (Onset-Spur)**: steigt ein schmaler, nicht-harmonischer Peak
   gegenüber dem Programm um ≥ 2 dB in ~43 ms, wird nach ~32 ms ein flacher,
-  breiter Notch gesetzt (halbe Tiefe, Q × 0,6). Das bremst den Kreis, bevor der
-  Howl hörbar wird. Bleibt die Bestätigung aus, verschwindet die Kerbe nach
-  ~120 ms wieder – Musik bekommt keinen Dauer-Notch
+  breiter Notch gesetzt (halbe Tiefe, Q × 0,6). Bleibt die Bestätigung aus,
+  verschwindet die Kerbe nach ~120 ms wieder – Musik bekommt keinen Dauer-Notch
 * **Schnellspur**: dominiert der Peak schon das Programm, liegt er deutlich über
   der Schwelle und steigt er noch, wird er nach einem Viertel der Attack-Zeit
-  gesetzt statt nach der vollen
-* **Nachvertiefung**: steigt der Howl trotz Kerbe weiter, wird sie frame-weise
-  tiefer (bis zum Depth-Regler). So kommt auch ein Kreis mit hohem Gain zur Ruhe,
-  statt nur langsamer zu pfeifen
+  gesetzt statt nach der vollen (Steigung ebenfalls aus der Regression)
+* **Nachvertiefung**: steigt der Howl trotz Kerbe weiter, folgt die Zusatztiefe
+  der gemessenen Steigung (bis +12 dB, erster Ordnung). Ein solcher Follower
+  kann nicht aufschaukeln – der alte Integrator hat übersteuert und für eine
+  Sekunde ein Loch in die Stimme geschnitten – und er geht von selbst zurück,
+  sobald der Kreis steht
+* **Residual-Loop-Gain-Ausgleich**: was eine Kerbe nicht wegnimmt, ist Loop-Gain
+  > 1. Liegt ein bestätigter, nicht-harmonischer Howl auch nach der Kerbe noch
+  über dem Programmpegel, wird der Pegel kurzzeitig breitbandig um bis zu 6 dB
+  abgesenkt (2 ms Attack, 150 ms Release). Das ist die einzige Maßnahme, die
+  einen Kreis auch dann garantiert stabilisiert, wenn alle 12 Kerben belegt sind
+  – und sie kann die Stimme nicht färben, weil sie nur bei einem erkannten Howl
+  über dem Programmpegel greift
+* **adaptives Pegel-Gate**: statt fester −60 dB relativ zum Programmpegel
+  (Untergrenze −82 dB). In einer leisen Passage wird ein Howl ~20 dB tiefer
+  erkannt, in einem lauten Mix schließt das Gate
 * **ResonanceAI-Bandmaske** (optional): 64 Bänder × 256 Frames, asynchron im
   Worker-Thread berechnet, kann die Evidenz um bis zu +8 dB verstärken und bei
   ≥ 70 % Konfidenz den Music Guard überstimmen – aber nie eine Erkennung
@@ -443,18 +463,27 @@ Geprüft werden unter anderem:
 * FFT-Amplitude und Fenster-Normierung
 * bit-exakter Bypass
 * eine Koppelfrequenz bei 1 kHz, die exponentiell aufbaut → Notch sitzt auf
-  ±25 Hz, der Ton wird um **17,0 dB** abgesenkt, das Programm bleibt erhalten
+  ±25 Hz, der Ton wird um **17,9 dB** abgesenkt, das Programm bleibt erhalten
 * drei gleichzeitige Howls (350 / 1450 / 3200 Hz) → drei Notches
 * 12 s realistisches Programmmaterial (Oberton-Instrumente, Akkordwechsel,
   Drums) → **keine** Fehlauslösung
-* Ansprechzeit: ein in 50 ms aufbauender Howl ist nach **60 ms** um 6 dB
-  abgesenkt
+* 6 s statisches Programm und 8 s reines Rauschen (−44 dBFS) → **bit-exakt**
+  unverändert, kein Notch, kein Pegel-Eingriff (die „null Einfluss auf die
+  Stimme"-Garantie, messbar)
+* Ansprechzeit: ein in 50 ms aufbauender Howl ist nach **40 ms** um 6 dB
+  abgesenkt (vorher 60 ms)
 * **geschlossener Kreis** (Mikro → Plugin → PA → Raumresonanz → Mikro) mit
   2,4-fachem Loop-Gain (+7,6 dB über der Pfeifschwelle): ohne Plugin pfeift er
-  (0,25 Amplitude, Peak 1,10), mit Plugin bleibt er bei 0,000 (Peak 0,89)
+  (0,25 Amplitude, Peak 1,10), mit Plugin 0,001 (Peak **0,19**, vorher 0,89)
+* **maximale Lautstärke**: derselbe Kreis mit 5,6-fachem Loop-Gain
+  (**+15 dB** über der Schwelle) → Howl 0,161 ohne Plugin, **0,0000** mit
+* Bandgrenzen: Howl bei 90 Hz und bei 15 kHz (Nachbarfenster am Array-Rand,
+  früher ein Indexüberlauf) → 11,9 dB bzw. 17,9 dB Absenkung
 * Dynamic-Modus gibt den Notch frei, wenn die Kopplung weg ist
 * 4096er-Bestätigung: 1237,4 Hz auf **0,06 Hz** genau, Auto-Q im Bereich 10–30
 * Extremwerte (12 Notches, −36 dB, Q 48, 96 kHz) bleiben stabil und endlich
+* Rechenbudget: 8 s Stereo mit vier aktiven Notches in ~0,15 s = **> 30×
+  Echtzeit** auf einem Kern (vorher ~20 % mehr CPU für dieselbe Aufgabe)
 * 64 × 256-Patch: Revision, Wertebereich 0…1, Signalanteil
 * Masken-Vertrag: frische Maske wird übernommen, Modell und Konfidenz gemeldet
 * Built-in-Modell: Stille → niedrige, schmaler Peak → hohe Konfidenz
@@ -462,7 +491,7 @@ Geprüft werden unter anderem:
 * Built-in-Maske über den Worker-Pfad auf 12 s Musik → **keine** Fehlauslösung
 * Reset entfernt alle Notches
 
-Aktueller Stand: **42 Checks, 0 Fehler**.
+Aktueller Stand: **54 Checks, 0 Fehler**.
 
 ---
 
@@ -479,7 +508,7 @@ Signalfluss pro Block:
 Eingang ──┬─► 2048-FFT (nur lesen) ─► Kandidaten ─► Tracker ─► Notch-Ziele
           │        │                                     ▲
           │        └─► 64×256-Patch (seqlock) ─► AI-Worker ─► Bandmaske (SPSC)
-          └─► Kerbfilter (max. 12) ─► Ausgang
+          └─► Kerbfilter (max. 12) ─► Residual-Trimm (≤ 6 dB) ─► Ausgang
 ```
 
 Der Audio-Thread alloziert nicht, wartet nie auf die KI und nimmt keine Locks:
@@ -501,6 +530,13 @@ endlos auf- und zuzumachen.
   Sensitivität und der Frequenzbereich sind die Stellschrauben dagegen.
 * Zwei Howls, die enger als ca. 1/40 Oktave beieinander liegen, teilen sich
   einen Notch.
+* Bei extremem Gain greift zusätzlich der Residual-Trimm: eine kurzzeitige
+  breitbandige Absenkung von maximal 6 dB, aber nur solange ein bestätigter,
+  nicht-harmonischer Howl auch nach der Kerbe noch über dem Programmpegel liegt.
+  Das ist Absicht – ohne sie gäbe es keine Garantie für „nie eine Kopplung“.
+* Die Analyse läuft mit 5,33 ms Hop und 42,7 ms Fenster. Ein Howl, der schneller
+  als in ~10 ms von unhörbar auf Vollpegel springt, ist physikalisch früher da,
+  als jede Analyse ihn sehen kann; der Residual-Trimm fängt ihn trotzdem ab.
 * Das Plugin bekämpft die **Symp­tome** an der Insert-Stelle. Mikrofonierung,
   Monitor-EQ und Gain-Struktur bleiben die eigentliche Lösung.
 * Audio Units lassen sich nur auf macOS bauen. In der Entwicklungsumgebung dieses

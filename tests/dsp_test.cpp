@@ -4,6 +4,7 @@
 // Run:    /tmp/defb_tests
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -468,6 +469,196 @@ static void testClosedLoopStability()
     check (peakClosed < 1.0, "kein Uebersteuern im geschlossenen Kreis", buf);
 }
 
+// Closed-loop run: source + loop gain * (room resonance of the processed
+// output). The return value is what the microphone would pick up.
+static std::vector<float> runFeedbackLoop (double sr, int n, int block,
+                                           double f0, double q, double boostDb,
+                                           double gain, bool withEngine,
+                                           unsigned seed = 97)
+{
+    std::mt19937 rng (seed);
+    auto source = musicBed (n, sr, rng, false);
+
+    // a short burst right on the resonance is the energy that starts the loop
+    for (int i = 0; i < (int) (sr * 0.5); ++i)
+        source[(size_t) i] += (float) (0.04 * std::sin (2.0 * kPi * f0 * (double) i / sr));
+
+    FeedbackRig rig (sr, f0, q, boostDb, 3.0 / f0);
+
+    Engine engine;
+    Parameters p;
+    p.mode = Mode::Hunt;
+    engine.setParameters (p);
+    engine.prepare (sr, block);
+
+    std::vector<float> out ((size_t) n, 0.0f);
+    std::vector<float> loop ((size_t) block, 0.0f);
+
+    for (int start = 0; start < n; start += block)
+    {
+        const int span = std::min (block, n - start);
+        std::vector<float> in ((size_t) span);
+
+        for (int i = 0; i < span; ++i)
+            in[(size_t) i] = source[(size_t) (start + i)] * 0.6f + loop[(size_t) i];
+
+        if (withEngine)
+            engine.process (in.data(), nullptr, span);
+
+        for (int i = 0; i < span; ++i)
+            out[(size_t) (start + i)] = in[(size_t) i];
+
+        std::vector<float> fb ((size_t) span);
+
+        for (int i = 0; i < span; ++i)
+            fb[(size_t) i] = in[(size_t) i];
+
+        rig.process (fb, (float) gain);
+
+        loop.assign ((size_t) block, 0.0f);
+
+        for (int i = 0; i < span; ++i)
+            loop[(size_t) i] = fb[(size_t) i];
+    }
+
+    return out;
+}
+
+static double peakOf (const std::vector<float>& x)
+{
+    double peak = 0.0;
+    for (float v : x)
+        peak = std::max (peak, (double) std::abs (v));
+    return peak;
+}
+
+// The worst case the plugin is sold on: the fader far past the feedback point.
+static void testMaximumGainStaysSilent()
+{
+    std::printf ("\nMaximale Lautstaerke: Loop-Gain ca. +15 dB ueber der Schwelle\n");
+
+    const double sr = 48000.0;
+    const int n = (int) (sr * 6.0);
+    const double f0 = 900.0;
+    const double gain = 0.7;
+    const double boostDb = 18.0; // 0.7 * 10^(18/20) = 5.56, i.e. +14.9 dB
+
+    const auto open   = runFeedbackLoop (sr, n, 64, f0, 8.0, boostDb, gain, false);
+    const auto closed = runFeedbackLoop (sr, n, 64, f0, 8.0, boostDb, gain, true);
+
+    const int tail = (int) (sr * 1.5);
+    std::vector<float> openTail (open.end() - tail, open.end());
+    std::vector<float> closedTail (closed.end() - tail, closed.end());
+
+    // the comb mode does not have to sit exactly on f0: find it where it is
+    double howlFreq = f0;
+    double howlOpen = 0.0;
+
+    for (double f = f0 * 0.9; f <= f0 * 1.1; f += 2.0)
+    {
+        const double amp = toneAmplitude (openTail, f, sr);
+
+        if (amp > howlOpen)
+        {
+            howlOpen = amp;
+            howlFreq = f;
+        }
+    }
+
+    const double howlClosed = toneAmplitude (closedTail, howlFreq, sr);
+
+    char buf[240];
+    std::snprintf (buf, sizeof buf, "f=%.0f Hz  offen=%.3f  zu=%.4f  peak=%.2f/%.2f",
+                   howlFreq, howlOpen, howlClosed, peakOf (open), peakOf (closed));
+
+    check (howlOpen > 0.10, "ohne Plugin schaukelt der Kreis auf", buf);
+    check (howlClosed < howlOpen * 0.1, "mit Plugin mehr als 20 dB darunter", buf);
+    check (peakOf (closed) <= peakOf (open) + 0.02, "Plugin macht die Spitze nicht schlechter", buf);
+}
+
+static void testBandEdges()
+{
+    std::printf ("\nBandgrenzen: 90 Hz und 15 kHz (Nachbarfenster am Array-Rand)\n");
+
+    const double sr = 48000.0;
+    const int n = (int) (sr * 5.0);
+
+    for (double f : { 90.0, 15000.0 })
+    {
+        std::mt19937 rng (13);
+        auto bed = musicBed (n, sr, rng, false);
+        auto howl = addHowls (n, sr, { { f, 0.4, 1.6, 0.002, 0.30 } });
+        mixInto (bed, howl);
+
+        auto l = bed, r = bed;
+
+        Engine engine;
+        Parameters p;
+        p.mode          = Mode::Hunt;
+        p.sensitivityDb = 6.0f;
+        p.attackMs      = 200.0f;
+        engine.setParameters (p);
+        engine.prepare (sr, 128);
+
+        processStereo (engine, l, r);
+
+        NotchInfo info[Engine::kMaxNotches] {};
+        const int count = engine.getNotchInfo (info, Engine::kMaxNotches);
+
+        bool found = false;
+        for (int i = 0; i < count; ++i)
+            if (std::abs (info[i].freq - (float) f) < f * 0.03)
+                found = true;
+
+        const double reduction = 20.0 * std::log10 (
+            std::max (toneAmplitude (bed, f, sr), 1e-9)
+            / std::max (toneAmplitude (l, f, sr), 1e-9));
+
+        char buf[160];
+        std::snprintf (buf, sizeof buf, "notches=%d  %.1f dB", count, reduction);
+        check (found && reduction > 6.0, "Howl bei " + std::to_string ((int) f) + " Hz wird unterdrueckt", buf);
+        check (std::isfinite (rms (l)), "Ausgang endlich", buf);
+    }
+}
+
+// Not a pass/fail of the algorithm but of the budget: the analysis must stay in
+// a small fraction of one core, otherwise the plugin is unusable in a session.
+static void testRealtimeHeadroom()
+{
+    std::printf ("\nRechenbudget: 8 s Stereo mit vier aktiven Notches\n");
+
+    const double sr = 48000.0;
+    const int n = (int) (sr * 8.0);
+
+    std::mt19937 rng (83);
+    auto bed = musicBed (n, sr, rng, true);
+    auto howls = addHowls (n, sr, { { 420.0, 0.3, 4.0, 0.001, 0.12 },
+                                    { 1180.0, 0.4, 4.0, 0.001, 0.12 },
+                                    { 2600.0, 0.5, 4.0, 0.001, 0.11 },
+                                    { 5100.0, 0.6, 4.0, 0.001, 0.10 } });
+    mixInto (bed, howls);
+
+    auto l = bed, r = bed;
+
+    Engine engine;
+    Parameters p;
+    p.mode = Mode::Hunt;
+    engine.setParameters (p);
+    engine.prepare (sr, 128);
+
+    const auto t0 = std::chrono::steady_clock::now();
+    processStereo (engine, l, r, 128);
+    const auto t1 = std::chrono::steady_clock::now();
+
+    const double seconds = std::chrono::duration<double> (t1 - t0).count();
+    const double factor  = (double) n / sr / std::max (seconds, 1.0e-6);
+
+    char buf[160];
+    std::snprintf (buf, sizeof buf, "%.2f s fuer 8 s Audio = %.1fx Echtzeit, notches=%d",
+                   seconds, factor, engine.getNumNotches());
+    check (factor > 5.0, "mindestens 5x Echtzeit auf einem Kern", buf);
+}
+
 static void testMultipleHowls()
 {
     std::printf ("\nDrei gleichzeitige Koppelfrequenzen\n");
@@ -541,6 +732,84 @@ static void testMusicOnlyNoFalsePositives()
     char buf[96];
     std::snprintf (buf, sizeof buf, "count=%d", count);
     check (count == 0, "keine Fehlausloesung durch Musik", buf);
+}
+
+// The quiet case: nothing but a low noise floor. The adaptive level gate opens
+// far lower than the old fixed -60 dB, so this is where a false trigger from
+// noise would show up first.
+static void testNoiseFloorIsUntouched()
+{
+    std::printf ("\nNur Rauschen bei -44 dBFS: keine Fehlausloesung\n");
+
+    const double sr = 48000.0;
+    const int n = (int) (sr * 8.0);
+
+    std::mt19937 rng (29);
+    PortableGaussian noise (rng);
+    std::vector<float> bed ((size_t) n);
+
+    for (int i = 0; i < n; ++i)
+        bed[(size_t) i] = 0.006f * noise.next();
+
+    auto l = bed, r = bed;
+
+    Engine engine;
+    Parameters p;
+    p.mode = Mode::Hunt;
+    engine.setParameters (p);
+    engine.prepare (sr, 128);
+
+    processStereo (engine, l, r);
+
+    char buf[96];
+    std::snprintf (buf, sizeof buf, "notches=%d", engine.getNumNotches());
+    check (engine.getNumNotches() == 0, "kein Notch auf reinem Rauschen", buf);
+    check (l == bed, "Rauschen bleibt bit-exakt", buf);
+}
+
+// No attack, no howl, nothing to learn: the engine must not touch a single
+// sample. This is the "zero influence on the voice" guarantee, measurable.
+static void testStaticProgrammeIsUntouched()
+{
+    std::printf ("\nStatisches Programm ohne Kopplung: bit-exakt\n");
+
+    const double sr = 48000.0;
+    const int n = (int) (sr * 6.0);
+
+    std::mt19937 rng (19);
+    PortableGaussian noise (rng);
+    std::vector<float> bed ((size_t) n);
+
+    for (int i = 0; i < n; ++i)
+    {
+        const double t = (double) i / sr;
+        double s = 0.0;
+
+        for (int v = 0; v < 3; ++v)
+        {
+            const double f0 = 110.0 * std::pow (2.0, 0.25 * (double) v);
+
+            for (int h = 1; h <= 5; ++h)
+                s += (0.035 / (double) h) * std::sin (2.0 * kPi * f0 * (double) h * t + 0.4 * (double) h);
+        }
+
+        bed[(size_t) i] = (float) (s + 0.005 * (double) noise.next());
+    }
+
+    auto l = bed, r = bed;
+
+    Engine engine;
+    Parameters p;
+    p.mode = Mode::Hunt;
+    engine.setParameters (p);
+    engine.prepare (sr, 128);
+
+    processStereo (engine, l, r);
+
+    char buf[96];
+    std::snprintf (buf, sizeof buf, "notches=%d", engine.getNumNotches());
+    check (engine.getNumNotches() == 0, "kein Notch auf statischem Programm", buf);
+    check (l == bed, "Programm bleibt bit-exakt, wenn nichts erkannt wird");
 }
 
 static void testDynamicRelease()
@@ -964,8 +1233,13 @@ int main()
     testSingleHowl();
     testResponseTime();
     testClosedLoopStability();
+    testMaximumGainStaysSilent();
+    testBandEdges();
+    testRealtimeHeadroom();
     testMultipleHowls();
     testMusicOnlyNoFalsePositives();
+    testStaticProgrammeIsUntouched();
+    testNoiseFloorIsUntouched();
     testDynamicRelease();
     testExtremeSettingsStayStable();
     testFineConfirmation();

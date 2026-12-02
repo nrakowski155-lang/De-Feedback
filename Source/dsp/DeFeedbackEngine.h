@@ -65,12 +65,18 @@ struct AiState
 //   3. narrow peak picking with parabolic frequency interpolation
 //   4. 4096 pt confirmation FFT: exact frequency and measured peak width
 //      (the width drives the automatic notch Q, the 12 notches are dynamic)
-//   5. multi-frame tracker: persistence + rising envelope => feedback, not a note
-//   6. onset lane: a narrow, non-harmonic peak that climbs relative to the
+//   5. multi-frame tracker: persistence + a least-squares growth slope over
+//      ~48 ms => feedback, not a held note
+//   6. proactive lane: a peak whose measured growth puts it above the programme
+//      within ~70 ms is cut before it is audible at all
+//   7. onset lane: a narrow, non-harmonic peak that climbs relative to the
 //      programme is cut shallowly and widely after ~32 ms, then released again
 //      after ~120 ms if it never confirms (music gets no lasting notch)
-//   7. one peaking notch per detected frequency, linked stereo, deepened while
-//      the howl keeps climbing
+//   8. one peaking notch per detected frequency, linked stereo; depth follows
+//      the prominence and the measured growth rate
+//   9. residual loop-gain trim: whatever the notches leave of a howl that is
+//      still above the programme is trimmed broadband by at most 6 dB, which
+//      is what keeps a loop stable even when every notch is busy
 //
 // AI path (optional, asynchronous):
 //   * the engine publishes a 64 x 256 log-band patch (seqlock, no allocation)
@@ -111,6 +117,15 @@ public:
     static constexpr float kEngageMs   = 5.0f;         // gain ramp of the notch
     static constexpr float kMinAutoQ   = 10.0f;        // narrow, voice-safe notches
     static constexpr float kMaxAutoQ   = 30.0f;
+    static constexpr int kTrendFrames  = 9;            // ~48 ms growth regression: a
+                                                       // single frame difference is
+                                                       // too noisy to extrapolate
+    static constexpr float kPredictHorizonMs   = 70.0f;// how far the build-up is
+                                                       // predicted ahead
+    static constexpr float kPredictRiseDbPerSec = 90.0f;
+    static constexpr float kAudibleMarginDb    = 1.0f; // above the programme RMS a
+                                                       // howl counts as audible
+    static constexpr float kMaxSafetyDb        = 6.0f; // residual loop-gain trim
 
     Engine();
     ~Engine() = default;
@@ -160,7 +175,11 @@ private:
         float prominence   = 0.0f;
         float startLevelDb = -120.0f;
         float evidence     = 0.0f;
-        float rise         = 0.0f; // dB per analysis frame, smoothed
+        float riseDbPerSec = 0.0f; // least-squares growth of the level
+        float riseRatio    = 0.0f; // share of rising steps in that window
+        float predictedDb  = -120.0f; // level extrapolated kPredictHorizonMs ahead
+        float floorDb      = -120.0f; // local floor under this peak
+        int   fineAge      = 99;   // frames since the last fine-FFT update
         float q            = 0.0f; // measured peak Q (0 = not measured yet)
         float aiConfidence = 0.0f;
         bool  grown        = false;
@@ -187,6 +206,11 @@ private:
         float boostDb    = 0.0f; // extra depth while the howl keeps climbing
         int   track      = -1;
         int64_t age      = 0;
+        // last design the coefficients were built from (skips needless trig and
+        // keeps a settled notch from being re-designed 30 times per second)
+        float coeffFreq  = -1.0f;
+        float coeffQ     = -1.0f;
+        float coeffGain  = 1.0f;
         BiquadCoeffs coeffs;
         BiquadState  state[2];
     };
@@ -199,8 +223,9 @@ private:
         float aiConfidence = 0.0f;
     };
 
-    void analyzeFrame() noexcept;
-    void pushSample (float s) noexcept;
+    void  analyzeFrame() noexcept;
+    void  pushSample (float s) noexcept;
+    float depthBasisDb (const Track& track) const noexcept;
     void refineTracks() noexcept;
     void fillPatchFrame() noexcept;
     void publishPatch() noexcept;
@@ -222,7 +247,8 @@ private:
     std::array<float, kFftSize> im_ {};
     std::array<float, kNumBins> db_ {};
     std::array<float, kNumBins> floorDb_ {};
-    std::array<float, kNumBins + 2> prefix_ {};
+    std::array<double, kNumBins + 2> prefix_ {};
+    std::array<int, kNumBins> binBand_ {};   // precomputed peak bin -> AI band
 
     std::array<float, kFineSize> windowFine_ {};
     std::array<float, kFineSize> histFine_ {};
@@ -245,6 +271,8 @@ private:
     int frameCount_   = 0;
     int patchWrite_   = 0;
     bool clearing_    = false;
+    float safetyGain_   = 1.0f; // applied residual loop-gain trim
+    float safetyTarget_ = 1.0f; // its target from the last analysis frame
 
     std::array<Track, kMaxTracks> tracks_ {};
     std::array<Notch, kMaxNotches> notches_ {};
