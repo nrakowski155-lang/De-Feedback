@@ -291,7 +291,7 @@ jobs:
           # Ein Fehlschlag soll ohne Login lesbar sein: die Meldung nennt den
           # Schritt und haengt das Bootstrap-Log an.
           fail() {
-            log="$(tail -n 12 /var/log/defeedback-bootstrap.log 2>/dev/null | tr '\n' '|')"
+            log="$(tail -n 12 /var/log/defeedback-bootstrap.log 2>/dev/null | tr '\n' '|' || true)"
             echo "::error::$1${log:+ - ${log}}"
             exit 1
           }
@@ -304,7 +304,7 @@ jobs:
           # Die entpackten Dateien koennen schreibgeschuetzt sein, gearbeitet
           # wird auf einer Kopie.
           script="${root}/postinstall"
-          { cp "${found}" "${script}" && chmod +x "${script}"; } || fail "postinstall kopieren"
+          { cp "${found}" "${script}" && chmod u+wx "${script}"; } || fail "postinstall kopieren"
 
           mkdir -p "${root}/www"
           cp artifacts/De-Feedback-AU-macOS-universal.zip \
@@ -330,8 +330,8 @@ jobs:
           grep -qx "BASE=\"http://127.0.0.1:${port}\"" "${script}" \
             || fail "BASE im postinstall nicht ersetzt"
 
-          rm -rf "/Library/Audio/Plug-Ins/Components/De-Feedback.component" \
-                 "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
+          sudo rm -rf "/Library/Audio/Plug-Ins/Components/De-Feedback.component" \
+                      "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
           sudo sh "${script}" || fail "Installation aus dem lokalen Spiegel"
           test -x "/Library/Audio/Plug-Ins/Components/De-Feedback.component/Contents/MacOS/De-Feedback" \
             || fail "AU-Bundle fehlt nach der Installation"
@@ -341,8 +341,8 @@ jobs:
           # Ohne SHA256SUMS muss der Bootstrap abbrechen statt ungeprueft zu
           # installieren.
           rm "${root}/www/SHA256SUMS"
-          rm -rf "/Library/Audio/Plug-Ins/Components/De-Feedback.component" \
-                 "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
+          sudo rm -rf "/Library/Audio/Plug-Ins/Components/De-Feedback.component" \
+                      "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
           if sudo sh "${script}"; then
             fail "Bootstrap installiert ohne SHA256SUMS"
           fi
