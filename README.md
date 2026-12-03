@@ -28,8 +28,9 @@ und [docs/resonance-ai.md](docs/resonance-ai.md).
 Öffnen, installieren, fertig. Das kleine Bootstrap-Paket holt sich **während
 der Installation** die aktuellen AU-/VST3-Bundles aus dem neuesten
 GitHub-Release, prüft die SHA-256-Summen und installiert beide unter
-`/Library/Audio/Plug-Ins/…`. Es enthält selbst keine Plug-ins und bleibt daher
-nur wenige Kilobyte groß.
+`/Library/Audio/Plug-Ins/…`. Fehlt die Summendatei im Release, bricht die
+Installation ab, statt ungeprüft zu installieren. Es enthält selbst keine
+Plug-ins und bleibt daher nur wenige Kilobyte groß.
 
 **Wieder deinstallieren:** [De-Feedback-Uninstall.pkg herunterladen](https://github.com/nrakowski155-lang/De-Feedback/releases/latest/download/De-Feedback-Uninstall.pkg)
 

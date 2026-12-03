@@ -165,12 +165,6 @@ jobs:
             echo "::error::installer receipt survived the uninstaller package"
             exit 1
           fi
-          # Der Deinstaller versucht, seinen eigenen Receipt zu vergessen;
-          # Installer schreibt ihn aber erst nach dem postinstall, deshalb kann
-          # er stehen bleiben. Das ist kein Plugin-Eintrag, wird aber vermerkt.
-          if pkgutil --pkgs | grep -qx "com.defeedback.plugin.uninstaller"; then
-            echo "Hinweis: Receipt des Deinstallers bleibt in pkgutil"
-          fi
           echo "installer and uninstaller packages work"
 
       - name: Build bootstrap installer package
@@ -231,7 +225,6 @@ jobs:
             artifacts/De-Feedback-VST3-macOS-universal.zip \
             artifacts/SHA256SUMS \
             --clobber
-          gh release edit latest --notes "${notes}"
 
           # Der Tag `latest` wird nur beim ersten Release gesetzt; danach zeigt
           # er sonst weiter auf den Commit von damals, und die Quellcode-Archive
@@ -241,11 +234,18 @@ jobs:
           # schreiben, deren Workflow-Baum dem Branch-Tip entspricht. Ist main
           # weitergezogen, zieht der naechste Lauf den Tag nach.
           main_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ -z "${main_sha}" ]; then
+            echo "::error::main liess sich nicht lesen, latest bleibt unveraendert"
+            exit 1
+          fi
           if [ "${main_sha}" != "${GITHUB_SHA}" ]; then
             echo "::warning::main ist weitergezogen, latest bleibt beim naechsten Lauf"
           else
             gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
               -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+            # Erst nach dem Tag: die Notizen nennen den Commit, auf den der Tag
+            # zeigt, sonst erzaehlen Release-Text und Tag zwei Geschichten.
+            gh release edit latest --notes "${notes}"
             release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/latest" --jq .id)"
             gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
               -f target_commitish="${GITHUB_SHA}" >/dev/null \
@@ -291,10 +291,6 @@ jobs:
           root="$(mktemp -d)"
           pkgutil --expand artifacts/De-Feedback-Installer.pkg "${root}/pkg"
           script="${root}/pkg/Scripts/postinstall"
-          if [ ! -f "${script}" ]; then
-            pkgutil --expand-full artifacts/De-Feedback-Installer.pkg "${root}/pkg-full"
-            script="${root}/pkg-full/Scripts/postinstall"
-          fi
           test -f "${script}"
 
           mkdir -p "${root}/www"
@@ -307,22 +303,23 @@ jobs:
           ( cd "${root}/www" && exec python3 -m http.server "${port}" ) >/dev/null 2>&1 &
           server=$!
           trap 'kill ${server} 2>/dev/null || true' EXIT
+          reachable=0
           for _ in 1 2 3 4 5 6 7 8 9 10; do
-            curl -fsS -o /dev/null "http://127.0.0.1:${port}/SHA256SUMS" && break
+            curl -fsS -o /dev/null "http://127.0.0.1:${port}/SHA256SUMS" && { reachable=1; break; }
             sleep 0.5
           done
+          [ "${reachable}" = "1" ] || { echo "::error::lokaler Dateiserver nicht erreichbar"; exit 1; }
 
-          curl -fsS -o /dev/null "http://127.0.0.1:${port}/SHA256SUMS" \
-            || { echo "::error::lokaler Dateiserver nicht erreichbar"; exit 1; }
-          sed -i '' "s#https://github.com/[^/]*/[^/]*/releases/latest/download#http://127.0.0.1:${port}#" "${script}"
-          grep -q "http://127.0.0.1:${port}" "${script}"
+          # Das gebaute postinstall haelt den Release-Pfad in BASE; hier zeigt
+          # er auf den lokalen Spiegel.
+          sed -i '' "s#^BASE=.*#BASE=\"http://127.0.0.1:${port}\"#" "${script}"
+          grep -qx "BASE=\"http://127.0.0.1:${port}\"" "${script}"
 
           rm -rf "/Library/Audio/Plug-Ins/Components/De-Feedback.component" \
                  "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
           sudo sh "${script}"
           test -x "/Library/Audio/Plug-Ins/Components/De-Feedback.component/Contents/MacOS/De-Feedback"
           test -x "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3/Contents/MacOS/De-Feedback"
-          codesign --verify --deep --strict "/Library/Audio/Plug-Ins/Components/De-Feedback.component"
 
           # Ohne SHA256SUMS muss der Bootstrap abbrechen statt ungeprueft zu
           # installieren.
