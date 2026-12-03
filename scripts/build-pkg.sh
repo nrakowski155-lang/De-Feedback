@@ -19,7 +19,8 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 VERSION="$(sed -n 's/^project(DeFeedback VERSION \([0-9.]*\).*/\1/p' "${REPO_ROOT}/CMakeLists.txt" | head -n 1)"
 if [ -z "${VERSION}" ]; then
-    VERSION="1.1.0"
+    printf 'Fehler: Version nicht in CMakeLists.txt gefunden.\n' >&2
+    exit 1
 fi
 
 SOURCE=""

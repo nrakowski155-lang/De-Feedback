@@ -165,11 +165,11 @@ jobs:
             echo "::error::installer receipt survived the uninstaller package"
             exit 1
           fi
-          # Der Deinstaller kann seinen eigenen Receipt nicht zuverlässig
-          # vergessen: Installer schreibt ihn erst nach dem postinstall. Bleibt
-          # er stehen, ist das kein Plugin-Eintrag, aber wir wollen es wissen.
+          # Der Deinstaller versucht, seinen eigenen Receipt zu vergessen;
+          # Installer schreibt ihn aber erst nach dem postinstall, deshalb kann
+          # er stehen bleiben. Das ist kein Plugin-Eintrag, wird aber vermerkt.
           if pkgutil --pkgs | grep -qx "com.defeedback.plugin.uninstaller"; then
-            echo "::warning::der Receipt des Deinstallers bleibt in pkgutil"
+            echo "Hinweis: Receipt des Deinstallers bleibt in pkgutil"
           fi
           echo "installer and uninstaller packages work"
 
@@ -215,11 +215,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          notes="$(printf 'Rolling Build von main.\n\nCommit: `%s`\nGebaut: %s\n\nEnthält De-Feedback-Installer.pkg (lädt beim Installieren die aktuellen Bundles), De-Feedback.pkg, Deinstaller, ZIPs und SHA256SUMS.' \
+            "${GITHUB_SHA}" "$(date -u '+%Y-%m-%d %H:%M UTC')")"
           if ! gh release view latest >/dev/null 2>&1; then
             gh release create latest \
               --title "De-Feedback – neuester Build" \
-              --notes "Rolling Build von main. Enthält De-Feedback-Installer.pkg (lädt beim Installieren die aktuellen Bundles), De-Feedback.pkg, Deinstaller, ZIPs und SHA256SUMS." \
-              --target "$GITHUB_SHA"
+              --notes "${notes}" \
+              --target "${GITHUB_SHA}"
           fi
           gh release upload latest \
             artifacts/De-Feedback-Installer.pkg \
@@ -229,23 +231,32 @@ jobs:
             artifacts/De-Feedback-VST3-macOS-universal.zip \
             artifacts/SHA256SUMS \
             --clobber
+          gh release edit latest --notes "${notes}"
 
           # Der Tag `latest` wird nur beim ersten Release gesetzt; danach zeigt
-          # er sonst weiter auf den Commit von damals. Die Quellcode-Archive
-          # der Release-Seite entstehen aus genau diesem Tag, ein Nutzer, der
-          # "Source code" lädt, bekäme also einen alten Algorithmus. Deshalb
-          # nach dem Upload auf den gebauten Commit ziehen.
-          notes="$(printf 'Rolling Build von main.\n\nCommit: `%s`\nGebaut: %s\n\nEnthält De-Feedback-Installer.pkg (lädt beim Installieren die aktuellen Bundles), De-Feedback.pkg, Deinstaller, ZIPs und SHA256SUMS.' \
-            "${GITHUB_SHA}" "$(date -u '+%Y-%m-%d %H:%M UTC')")"
-          gh release edit latest --notes "${notes}"
-          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
-            -f sha="${GITHUB_SHA}" -F force=true >/dev/null
-          tag_commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/latest" --jq .sha)"
-          if [ "${tag_commit}" != "${GITHUB_SHA}" ]; then
-            echo "::error::latest zeigt auf ${tag_commit}, erwartet ${GITHUB_SHA}"
-            exit 1
+          # er sonst weiter auf den Commit von damals, und die Quellcode-Archive
+          # der Release-Seite bleiben auf dem alten Algorithmus. Deshalb nach
+          # dem Upload auf den gebauten Commit ziehen – aber nur, solange main
+          # noch auf ihm steht: ein App-Token darf Refs nur fuer Commits
+          # schreiben, deren Workflow-Baum dem Branch-Tip entspricht. Ist main
+          # weitergezogen, zieht der naechste Lauf den Tag nach.
+          main_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "${main_sha}" != "${GITHUB_SHA}" ]; then
+            echo "::warning::main ist weitergezogen, latest bleibt beim naechsten Lauf"
+          else
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
+              -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+            release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/latest" --jq .id)"
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
+              -f target_commitish="${GITHUB_SHA}" >/dev/null \
+              || echo "::warning::target_commitish liess sich nicht angleichen"
+            tag_commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/latest" --jq .sha)"
+            if [ "${tag_commit}" != "${GITHUB_SHA}" ]; then
+              echo "::error::latest zeigt auf ${tag_commit}, erwartet ${GITHUB_SHA}"
+              exit 1
+            fi
+            echo "latest -> ${GITHUB_SHA}"
           fi
-          echo "latest -> ${GITHUB_SHA}"
 
       - name: Verify download link
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
@@ -269,6 +280,66 @@ jobs:
           if [ "${repo_code}" != "200" ]; then
             echo "::warning::Repository ist für anonyme Aufrufe nicht erreichbar (HTTP ${repo_code}) – der Download-Link bleibt dann 404."
           fi
+
+      # Der Bootstrap-Installer ist der Weg, den Nutzer wirklich gehen: er
+      # laedt die Bundles aus dem Release und prueft ihre SHA-256-Summen.
+      # Bisher hat ihn kein Job je ausgefuehrt, ein kaputtes postinstall waere
+      # erst beim Anwender aufgefallen. Hier laeuft es gegen einen lokalen
+      # Server, damit der Test nicht vom Release-Zustand abhaengt.
+      - name: Bootstrap installer verifies and installs the built bundles
+        run: |
+          root="$(mktemp -d)"
+          pkgutil --expand artifacts/De-Feedback-Installer.pkg "${root}/pkg"
+          script="${root}/pkg/Scripts/postinstall"
+          if [ ! -f "${script}" ]; then
+            pkgutil --expand-full artifacts/De-Feedback-Installer.pkg "${root}/pkg-full"
+            script="${root}/pkg-full/Scripts/postinstall"
+          fi
+          test -f "${script}"
+
+          mkdir -p "${root}/www"
+          cp artifacts/De-Feedback-AU-macOS-universal.zip \
+             artifacts/De-Feedback-VST3-macOS-universal.zip "${root}/www/"
+          ( cd "${root}/www" \
+            && shasum -a 256 De-Feedback-AU-macOS-universal.zip De-Feedback-VST3-macOS-universal.zip > SHA256SUMS )
+
+          port=$(( 8700 + RANDOM % 200 ))
+          ( cd "${root}/www" && exec python3 -m http.server "${port}" ) >/dev/null 2>&1 &
+          server=$!
+          trap 'kill ${server} 2>/dev/null || true' EXIT
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS -o /dev/null "http://127.0.0.1:${port}/SHA256SUMS" && break
+            sleep 0.5
+          done
+
+          curl -fsS -o /dev/null "http://127.0.0.1:${port}/SHA256SUMS" \
+            || { echo "::error::lokaler Dateiserver nicht erreichbar"; exit 1; }
+          sed -i '' "s#https://github.com/[^/]*/[^/]*/releases/latest/download#http://127.0.0.1:${port}#" "${script}"
+          grep -q "http://127.0.0.1:${port}" "${script}"
+
+          rm -rf "/Library/Audio/Plug-Ins/Components/De-Feedback.component" \
+                 "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
+          sudo sh "${script}"
+          test -x "/Library/Audio/Plug-Ins/Components/De-Feedback.component/Contents/MacOS/De-Feedback"
+          test -x "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3/Contents/MacOS/De-Feedback"
+          codesign --verify --deep --strict "/Library/Audio/Plug-Ins/Components/De-Feedback.component"
+
+          # Ohne SHA256SUMS muss der Bootstrap abbrechen statt ungeprueft zu
+          # installieren.
+          rm "${root}/www/SHA256SUMS"
+          rm -rf "/Library/Audio/Plug-Ins/Components/De-Feedback.component" \
+                 "/Library/Audio/Plug-Ins/VST3/De-Feedback.vst3"
+          if sudo sh "${script}"; then
+            echo "::error::Bootstrap installiert ohne SHA256SUMS."
+            exit 1
+          fi
+          if ! grep -q 'FEHLER: SHA256SUMS fehlt' /var/log/defeedback-bootstrap.log; then
+            echo "::error::Bootstrap brach aus einem anderen Grund ab."
+            tail -n 20 /var/log/defeedback-bootstrap.log
+            exit 1
+          fi
+          test ! -e "/Library/Audio/Plug-Ins/Components/De-Feedback.component"
+          echo "Bootstrap: Pruefsumme erzwungen, Bundles installiert"
 
       - name: Publish versioned release
         if: startsWith(github.ref, 'refs/tags/v')
