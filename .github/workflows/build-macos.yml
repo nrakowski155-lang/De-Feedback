@@ -165,6 +165,12 @@ jobs:
             echo "::error::installer receipt survived the uninstaller package"
             exit 1
           fi
+          # Der Deinstaller kann seinen eigenen Receipt nicht zuverlässig
+          # vergessen: Installer schreibt ihn erst nach dem postinstall. Bleibt
+          # er stehen, ist das kein Plugin-Eintrag, aber wir wollen es wissen.
+          if pkgutil --pkgs | grep -qx "com.defeedback.plugin.uninstaller"; then
+            echo "::warning::der Receipt des Deinstallers bleibt in pkgutil"
+          fi
           echo "installer and uninstaller packages work"
 
       - name: Build bootstrap installer package
@@ -223,6 +229,23 @@ jobs:
             artifacts/De-Feedback-VST3-macOS-universal.zip \
             artifacts/SHA256SUMS \
             --clobber
+
+          # Der Tag `latest` wird nur beim ersten Release gesetzt; danach zeigt
+          # er sonst weiter auf den Commit von damals. Die Quellcode-Archive
+          # der Release-Seite entstehen aus genau diesem Tag, ein Nutzer, der
+          # "Source code" lädt, bekäme also einen alten Algorithmus. Deshalb
+          # nach dem Upload auf den gebauten Commit ziehen.
+          notes="$(printf 'Rolling Build von main.\n\nCommit: `%s`\nGebaut: %s\n\nEnthält De-Feedback-Installer.pkg (lädt beim Installieren die aktuellen Bundles), De-Feedback.pkg, Deinstaller, ZIPs und SHA256SUMS.' \
+            "${GITHUB_SHA}" "$(date -u '+%Y-%m-%d %H:%M UTC')")"
+          gh release edit latest --notes "${notes}"
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
+            -f sha="${GITHUB_SHA}" -F force=true >/dev/null
+          tag_commit="$(gh api "repos/${GITHUB_REPOSITORY}/commits/latest" --jq .sha)"
+          if [ "${tag_commit}" != "${GITHUB_SHA}" ]; then
+            echo "::error::latest zeigt auf ${tag_commit}, erwartet ${GITHUB_SHA}"
+            exit 1
+          fi
+          echo "latest -> ${GITHUB_SHA}"
 
       - name: Verify download link
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

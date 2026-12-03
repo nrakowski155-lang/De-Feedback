@@ -220,7 +220,7 @@ for home in /Users/*; do
 done
 
 # Forget the receipts so Installer and pkgutil no longer list De-Feedback.
-for receipt in com.defeedback.plugin.installer com.defeedback.bootstrap; do
+for receipt in com.defeedback.plugin.installer com.defeedback.bootstrap com.defeedback.plugin.uninstaller; do
     /usr/sbin/pkgutil --forget "${receipt}" >/dev/null 2>&1 || true
 done
 

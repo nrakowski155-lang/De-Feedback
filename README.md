@@ -314,10 +314,10 @@ Optionen: `--sign "Developer ID Application: …"` für eine echte Signatur,
 
 ```bash
 ./scripts/build-pkg.sh
-# dist/De-Feedback-1.1.0.pkg
-# dist/De-Feedback-Uninstall-1.1.0.pkg
+# dist/De-Feedback-1.2.0.pkg
+# dist/De-Feedback-Uninstall-1.2.0.pkg
 
-sudo installer -pkg dist/De-Feedback-1.1.0.pkg -target /
+sudo installer -pkg dist/De-Feedback-1.2.0.pkg -target /
 ```
 
 Das Installer-Paket legt AU und VST3 systemweit unter
@@ -325,7 +325,7 @@ Das Installer-Paket legt AU und VST3 systemweit unter
 inklusive Benutzerkopien und Installer-Einträgen:
 
 ```bash
-sudo installer -pkg dist/De-Feedback-Uninstall-1.1.0.pkg -target /
+sudo installer -pkg dist/De-Feedback-Uninstall-1.2.0.pkg -target /
 ```
 
 Mit `--sign "Developer ID Installer: …"` werden die Pakete signiert; ohne
@@ -476,7 +476,7 @@ Geprüft werden unter anderem:
   2,4-fachem Loop-Gain (+7,6 dB über der Pfeifschwelle): ohne Plugin pfeift er
   (0,25 Amplitude, Peak 1,10), mit Plugin 0,001 (Peak **0,19**, vorher 0,89)
 * **maximale Lautstärke**: derselbe Kreis mit 5,6-fachem Loop-Gain
-  (**+15 dB** über der Schwelle) → Howl 0,161 ohne Plugin, **0,0000** mit
+  (**+15 dB** über der Schwelle) → Howl 0,161 ohne Plugin, **0,0001** mit
 * Bandgrenzen: Howl bei 90 Hz und bei 15 kHz (Nachbarfenster am Array-Rand,
   früher ein Indexüberlauf) → 11,9 dB bzw. 17,9 dB Absenkung
 * Dynamic-Modus gibt den Notch frei, wenn die Kopplung weg ist

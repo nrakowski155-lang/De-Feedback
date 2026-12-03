@@ -135,7 +135,8 @@ if fetch "SHA256SUMS"; then
         exit 1
     fi
 else
-    printf 'Hinweis: keine SHA256SUMS im Release, Prüfsumme übersprungen.\n'
+    printf 'FEHLER: SHA256SUMS fehlt im Release, Prüfsumme nicht prüfbar.\n'
+    exit 1
 fi
 
 /bin/mkdir -p "${TMP_DIR}/au" "${TMP_DIR}/vst3" || exit 1
