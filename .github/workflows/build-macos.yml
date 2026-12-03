@@ -290,8 +290,8 @@ jobs:
         run: |
           root="$(mktemp -d)"
           pkgutil --expand artifacts/De-Feedback-Installer.pkg "${root}/pkg"
-          script="${root}/pkg/Scripts/postinstall"
-          test -f "${script}"
+          script="$(find "${root}/pkg" -name postinstall -type f -print -quit)"
+          test -n "${script}"
 
           mkdir -p "${root}/www"
           cp artifacts/De-Feedback-AU-macOS-universal.zip \
