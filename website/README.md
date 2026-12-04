@@ -46,3 +46,9 @@ Die Palette stammt aus `Source/PluginEditor.h`: Hintergrund `#0d1016`, Panels `#
 - Moduswechsel Off/Hunt/Dynamic, ausklappbare FAQ, Datenschutzdialog inklusive Escape.
 - GitHub-Release enthält beide benötigten Pakete; direkte Downloadziele erreichbar.
 - Keine Installation/Deinstallation von Plugins als Teil der Website-Tests.
+
+Deployment am 4. Dezember 2026 erfolgreich: Firebase-Hosting-Version
+`b613141281f3ac56`, https://de-feedback.web.app/ antwortet mit HTTP 200.
+Das ausgelieferte JavaScript stimmt per SHA-256 mit der geprüften Quelle überein.
+Quellen: Branch `codex/product-website`, Pull Request
+https://github.com/nrakowski155-lang/De-Feedback/pull/2.
