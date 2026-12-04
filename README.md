@@ -1,5 +1,9 @@
 # De-Feedback
 
+**Produktwebseite:** [de-feedback.web.app](https://de-feedback.web.app/) —
+Installer, Uninstaller und Produktinformationen. Websitequellen und gezielter
+Firebase-Hosting-Workflow: [website/README.md](website/README.md).
+
 Adaptive Rückkopplungs-Unterdrückung („De-Feedback") als **Audio Unit (AU)** für
 Logic Pro, plus VST3 und Standalone-App. Das Plugin hört dem Signal zu, erkennt
 pfeifende Koppelfrequenzen und setzt genau dort schmale, tiefe Kerbfilter – ohne
