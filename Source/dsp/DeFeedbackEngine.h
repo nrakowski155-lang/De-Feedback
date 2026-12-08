@@ -103,26 +103,26 @@ public:
     static constexpr int kDisplayBins = 1024;
     static constexpr int kConfirmEvery = 2;            // ~11 ms at 48 kHz: exact
                                                        // frequency and Q early
-    static constexpr int kOnsetFrames  = 6;            // ~32 ms: first, shallow cut
+    static constexpr int kOnsetFrames  = 4;            // ~21 ms: first, shallow cut
                                                        // while the howl is still
                                                        // building (see analyzeFrame)
     static constexpr int kOnsetRise    = 8;            // frames for the relative
                                                        // growth of the onset lane
-    static constexpr int kOnsetHold   = 22;            // ~120 ms: a hunch that is
+    static constexpr int kOnsetHold   = 18;            // ~96 ms: a hunch that is
                                                        // not confirmed is released
     static constexpr float kOnsetDepthMinDb = 5.0f;
     static constexpr float kOnsetDepthFraction = 0.5f;
     static constexpr float kOnsetQScale = 0.6f;        // wide + shallow: covers the
                                                        // coarse onset frequency
-    static constexpr float kEngageMs   = 5.0f;         // gain ramp of the notch
-    static constexpr float kMinAutoQ   = 10.0f;        // narrow, voice-safe notches
-    static constexpr float kMaxAutoQ   = 30.0f;
+    static constexpr float kEngageMs   = 3.0f;         // gain ramp of the notch
+    static constexpr float kMinAutoQ   = 8.0f;        // narrow, voice-safe notches
+    static constexpr float kMaxAutoQ   = 24.0f;       // reduced to prevent metallic ringing
     static constexpr int kTrendFrames  = 9;            // ~48 ms growth regression: a
                                                        // single frame difference is
                                                        // too noisy to extrapolate
-    static constexpr float kPredictHorizonMs   = 70.0f;// how far the build-up is
+    static constexpr float kPredictHorizonMs   = 90.0f; // how far the build-up is
                                                        // predicted ahead
-    static constexpr float kPredictRiseDbPerSec = 90.0f;
+    static constexpr float kPredictRiseDbPerSec = 75.0f;  // more sensitive prediction
     static constexpr float kAudibleMarginDb    = 1.0f; // above the programme RMS a
                                                        // howl counts as audible
     static constexpr float kMaxSafetyDb        = 6.0f; // residual loop-gain trim

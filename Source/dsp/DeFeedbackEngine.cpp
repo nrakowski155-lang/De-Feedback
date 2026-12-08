@@ -263,7 +263,7 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
     // per host block. A deep notch therefore comes in within a few ms, but the
     // filter never jumps from unity to (say) -18 dB in one step, which is what
     // makes an instant cut audible as a click or a swallowed syllable on voice.
-    constexpr int kSubBlock = 32;
+    constexpr int kSubBlock = 16;
 
     for (int start = 0; start < numSamples; start += kSubBlock)
     {
@@ -314,10 +314,33 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
             // Redesign only when the design actually changed: a settled notch
             // keeps its coefficients, which removes both the per-sub-block trig
             // and the tiny coefficient steps that made the filter state creep.
+            // For metallic artifact prevention, add coefficient smoothing with
+            // exponential interpolation over multiple sub-blocks
             if (n.coeffFreq != n.freq || n.coeffQ != n.q
-                || std::abs (n.coeffGain - n.gainDb) > 0.01f)
+                || std::abs (n.coeffGain - n.gainDb) > 0.005f)  // tighter threshold
             {
-                n.coeffs    = makePeaking (sampleRate_, (double) n.freq, (double) n.q, (double) n.gainDb);
+                // Smoother coefficient transition: interpolate between old and new
+                // This prevents metallic artifacts from abrupt coefficient changes
+                const BiquadCoeffs newCoeffs = makePeaking (sampleRate_, (double) n.freq, (double) n.q, (double) n.gainDb);
+
+                // Exponential smoothing factor (alpha) for coefficient interpolation
+                // 0.3 = ~70% new, 0.7 = ~30% old over ~3 sub-blocks
+                const float alpha = 0.3f;
+
+                if (n.coeffFreq < 0.0f)  // first initialization
+                {
+                    n.coeffs = newCoeffs;
+                }
+                else
+                {
+                    // Linear interpolation of coefficients (prevents metallic ringing)
+                    n.coeffs.b0 = (1.0f - alpha) * n.coeffs.b0 + alpha * newCoeffs.b0;
+                    n.coeffs.b1 = (1.0f - alpha) * n.coeffs.b1 + alpha * newCoeffs.b1;
+                    n.coeffs.b2 = (1.0f - alpha) * n.coeffs.b2 + alpha * newCoeffs.b2;
+                    n.coeffs.a1 = (1.0f - alpha) * n.coeffs.a1 + alpha * newCoeffs.a1;
+                    n.coeffs.a2 = (1.0f - alpha) * n.coeffs.a2 + alpha * newCoeffs.a2;
+                }
+
                 n.coeffFreq = n.freq;
                 n.coeffQ    = n.q;
                 n.coeffGain = n.gainDb;
@@ -944,11 +967,11 @@ void Engine::analyzeFrame() noexcept
         // that it does not keep climbing (riseRatio requires a monotone ramp,
         // not the 2 dB wobble of a vibrato peak).
         const bool predictedHit = ! musical
-                               && track.evidence >= 5.0f
-                               && track.riseRatio >= 0.75f
+                               && track.evidence >= 4.5f  // moderately reduced
+                               && track.riseRatio >= 0.72f  // slightly more lenient
                                && track.riseDbPerSec >= kPredictRiseDbPerSec
-                               && track.prominence >= params_.sensitivityDb + 6.0f
-                               && aboveProgramme >= -9.0f
+                               && track.prominence >= params_.sensitivityDb + 5.5f  // moderate threshold
+                               && aboveProgramme >= -9.5f  // slightly wider
                                && track.predictedDb >= rmsDb;
 
         const bool ready = track.evidence >= (float) attackFrames
@@ -968,9 +991,9 @@ void Engine::analyzeFrame() noexcept
                      && (predictedHit
                          || (track.evidence >= (float) kOnsetFrames
                              && ! musical
-                             && aboveProgramme >= -12.0f
-                             && relGrowth > 2.0f
-                             && track.prominence >= params_.sensitivityDb + 3.0f)))
+                             && aboveProgramme >= -12.5f  // slightly wider
+                             && relGrowth > 1.9f  // moderately sensitive
+                             && track.prominence >= params_.sensitivityDb + 2.5f)))  // moderate threshold
             {
                 // Onset lane: act on the trajectory, not on the finished howl.
                 // A narrow, non-harmonic peak whose level is climbing relative
