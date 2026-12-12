@@ -140,15 +140,15 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
   Frame um mehrere dB, ein aufbauender Howl steigt monoton. Zusätzlich wird der
   Anteil steigender Schritte geprüft (`riseRatio`)
 * **Vorhersage-Spur (proaktiv)**: liegt ein schmaler, nicht-harmonischer Peak
-  noch unter dem Programmpegel, seine gemessene Steigung (≥ 90 dB/s, ≥ 75 %
-  steigende Frames) ihn aber in ~70 ms darüber bringt, wird sofort ein flacher,
+  noch unter dem Programmpegel, seine gemessene Steigung (≥ 75 dB/s, ≥ 72 %
+  steigende Frames) ihn aber in ~90 ms darüber bringt, wird sofort ein flacher,
   breiter Notch gesetzt – der Kreis ist gebremst, bevor der Howl hörbar ist.
   Die Tiefe richtet sich nach dem **vorhergesagten** Pegel (auf +12 dB gedeckelt),
   nicht nach dem aktuellen
 * **Vorstufe (Onset-Spur)**: steigt ein schmaler, nicht-harmonischer Peak
-  gegenüber dem Programm um ≥ 2 dB in ~43 ms, wird nach ~32 ms ein flacher,
+  gegenüber dem Programm um ≥ 2 dB in ~43 ms, wird nach ~21 ms ein flacher,
   breiter Notch gesetzt (halbe Tiefe, Q × 0,6). Bleibt die Bestätigung aus,
-  verschwindet die Kerbe nach ~120 ms wieder – Musik bekommt keinen Dauer-Notch
+  verschwindet die Kerbe nach ~96 ms wieder – Musik bekommt keinen Dauer-Notch
 * **Schnellspur**: dominiert der Peak schon das Programm, liegt er deutlich über
   der Schwelle und steigt er noch, wird er nach einem Viertel der Attack-Zeit
   gesetzt statt nach der vollen (Steigung ebenfalls aus der Regression)
@@ -180,13 +180,13 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
   dynamisch bekämpft
 * RBJ-Peaking-Biquads; **automatischer Q** aus der gemessenen Peak-Breite
   (12–80, der WIDTH-Regler ist die Obergrenze) oder fester Q. Die
-  Analysfenster-Breite wird vorher abgezogen, damit tiefe Resonanzen keine
+  Analysefenster-Breite wird vorher abgezogen, damit tiefe Resonanzen keine
   breite Kerbe und damit keine Stimme mitnehmen. Auto-Q startet bewusst
   breiter und schmalert sich erst, wenn der Howl sitzt – eine zu schmale
   Kerbe auf einem noch wandernden Howl würde ihn verfehlen
 * **adaptive Tiefe**: nur so tief wie nötig (Prominenz + 4 dB, begrenzt durch
   den Depth-Regler)
-* Tiefe bis −36 dB, Ein-/Ausblenden mit **5/80 ms**; die Filterkoeffizienten
+* Tiefe bis −36 dB, Ein-/Ausblenden mit **3/80 ms**; die Filterkoeffizienten
   werden alle 32 Samples erneuert (schnell und trotzdem klickfrei)
 * Notches werden bei Bedarf nachgeführt (langsame Retune) und bei vollem
   Speicher nur dann ersetzt, wenn der alte Howl nicht mehr aktiv ist

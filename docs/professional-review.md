@@ -106,7 +106,7 @@ P2 = Ausbau/Nische.
 | ID | Punkt | Prio | Status | Anmerkung |
 |---|---|---|---|---|
 | A01 | Automatische Notch-Erkennung | P0 | ✅ | 2048-FFT, 5,33 ms Hop |
-| A02 | Proaktive Erkennung vor Hörbarkeit | P0 | ✅ | Vorhersage 70 ms, Onset-Spur |
+| A02 | Proaktive Erkennung vor Hörbarkeit | P0 | ✅ | Vorhersage 90 ms, Onset-Spur |
 | A03 | Bestätigung durch 4096-FFT | P0 | ✅ | Frequenz und Breite |
 | A04 | Auto-Q aus gemessener Breite | P0 | ✅ | 12–80, WIDTH ist die Obergrenze (Welle 1) |
 | A05 | Sehr schmale Kerben (1/60…1/80 Oktave) | P0 | ✅ | Q 80 ≈ 1/55 Oktave, über WIDTH erreichbar; Auto startet breiter |
@@ -130,7 +130,7 @@ P2 = Ausbau/Nische.
 | A23 | Dual-mono / unabhängige Kanäle | P2 | ❌ | Großer Eingriff; zwei Instanzen sind der Workaround |
 | A24 | 0 Latenz | P0 | ✅ | kein Lookahead |
 | A25 | Bit-exakter Bypass | P0 | ✅ | Modus OFF |
-| A26 | Klickfreies Ein-/Ausblenden | P0 | ✅ | 5/80 ms, 32-Sample-Raster |
+| A26 | Klickfreies Ein-/Ausblenden | P0 | ✅ | 3/80 ms, 16-Sample-Raster |
 | A27 | Keine Allokation im Audio-Thread | P0 | ✅ | Seqlock, SPSC, feste Arrays |
 | A28 | Denormals aus | P0 | ✅ | ScopedNoDenormals |
 | A29 | Stabilität bei 96 kHz und Extremwerten | P0 | ✅ | Test vorhanden |
