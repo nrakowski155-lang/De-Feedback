@@ -112,11 +112,38 @@ jobs:
       # that catches host-compatibility problems auval cannot see. AU remains a
       # separate diagnostic because the headless runner has no audio session.
       - name: Validate VST3 with pluginval
-        uses: Tracktion/pluginval/validate@v2
-        with:
-          plugins: build/DeFeedback_artefacts/Release/VST3/De-Feedback.vst3
-          strictness-level: 5
-          args: --skip-gui-tests
+        run: |
+          set -euo pipefail
+
+          # Pin the released CLI instead of a moving action tag: pluginval's
+          # action is not tagged independently, and the CLI is the same binary
+          # the desktop app uses.
+          curl -fL --retry 3 -o /tmp/pluginval.zip \
+            https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          unzip -q /tmp/pluginval.zip -d /tmp/pluginval
+          xattr -dr com.apple.quarantine /tmp/pluginval 2>/dev/null || true
+
+          pluginval="$(find /tmp/pluginval -type f -name pluginval -perm -111 | head -n 1)"
+          test -n "${pluginval}"
+          test -d build/DeFeedback_artefacts/Release/VST3/De-Feedback.vst3
+
+          set +e
+          "${pluginval}" --strictness-level 5 --skip-gui-tests \
+            --validate "${GITHUB_WORKSPACE}/build/DeFeedback_artefacts/Release/VST3/De-Feedback.vst3" \
+            2>&1 | tee /tmp/pluginval.log
+          status=${PIPESTATUS[0]}
+          {
+            echo "## pluginval VST3 (exit ${status})"
+            echo '```'
+            tail -n 80 /tmp/pluginval.log
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if [ ${status} -ne 0 ]; then
+            grep -E 'FAILED|FAIL|Error' /tmp/pluginval.log | head -n 12 | while IFS= read -r line; do
+              echo "::error title=pluginval failed::${line}"
+            done
+          fi
+          exit ${status}
 
       - name: Install with the installer script
         run: |
