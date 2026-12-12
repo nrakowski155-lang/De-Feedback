@@ -845,14 +845,18 @@ static void testDynamicRelease()
 
     processStereo (engine, l, r);
 
-    char buf[96];
-    std::snprintf (buf, sizeof buf, "count=%d", engine.getNumNotches());
-    check (engine.getNumNotches() == 0, "Notch ist nach der Kopplung wieder freigegeben", buf);
+    NotchInfo info[Engine::kMaxNotches] {};
+    const int count = engine.getNotchInfo (info, Engine::kMaxNotches);
+
+    char buf[128];
+    std::snprintf (buf, sizeof buf, "count=%d, first=%.1f Hz", count,
+                   count > 0 ? (double) info[0].freq : 0.0);
+    check (count == 0, "Notch ist nach der Kopplung wieder freigegeben", buf);
 }
 
 static void testExtremeSettingsStayStable()
 {
-    std::printf ("\nExtremeinstellungen bleiben stabil (12 Notches)\n");
+    std::printf ("\nExtremeinstellungen bleiben stabil (24 Notches, Q 80)\n");
 
     const double sr = 96000.0;
     const int n = (int) (sr * 4.0);
@@ -870,9 +874,9 @@ static void testExtremeSettingsStayStable()
     Parameters p;
     p.mode         = Mode::Hunt;
     p.sensitivityDb = 3.0f;
-    p.maxNotches   = 12;
+    p.maxNotches   = 24;
     p.depthDb      = 36.0f;
-    p.q            = 48.0f;
+    p.q            = 80.0f;
     p.attackMs     = 10.0f;
     p.musicGuard   = false;
     engine.setParameters (p);
@@ -924,6 +928,7 @@ static void testFineConfirmation()
     p.mode          = Mode::Hunt;
     p.sensitivityDb = 9.0f;
     p.autoQ         = true;
+    p.q             = 80.0f; // WIDTH is the Auto-Q upper bound
     p.attackMs      = 250.0f;
     p.musicGuard    = true;
     engine.setParameters (p);
@@ -947,7 +952,8 @@ static void testFineConfirmation()
     std::snprintf (buf, sizeof buf, "count=%d, error=%.2f Hz, Q=%.1f", count, (double) bestError, (double) bestQ);
     check (count >= 1, "Notch fuer die bestaetigte Frequenz", buf);
     check (bestError < 4.0f, "Frequenz auf < 4 Hz genau", buf);
-    check (bestQ >= 6.0f && bestQ <= 32.0f, "automatischer Q im gueltigen Bereich", buf);
+    check (bestQ >= Engine::kMinAutoQ && bestQ <= Engine::kMaxAutoQ,
+           "automatischer Q im gueltigen Bereich", buf);
 }
 
 static void testAiMaskAssist()
@@ -1191,7 +1197,7 @@ static void testBuiltinModelOnMusic()
 
 static void testNotchBudget()
 {
-    std::printf ("\n12-Notch-Budget\n");
+    std::printf ("\n24-Notch-Budget\n");
 
     Engine engine;
     Parameters p;
@@ -1201,8 +1207,146 @@ static void testNotchBudget()
     char buf[96];
     std::snprintf (buf, sizeof buf, "kMaxNotches=%d, param=%d",
                    Engine::kMaxNotches, engine.getParameters().maxNotches);
-    check (Engine::kMaxNotches == 12, "Engine-Limit ist 12", buf);
-    check (engine.getParameters().maxNotches == 12, "Parameter wird auf 12 begrenzt", buf);
+    check (Engine::kMaxNotches == 24, "Engine-Limit ist 24", buf);
+    check (engine.getParameters().maxNotches == 24, "Parameter wird auf 24 begrenzt", buf);
+}
+
+// The engine is driven from two threads in the plugin. All user edits go
+// through a queue and are applied at the next process() boundary, so these
+// tests exercise exactly the same path as the editor.
+static void processSilence (Engine& engine, int samples, int block = 128)
+{
+    std::vector<float> l ((size_t) block, 0.0f), r ((size_t) block, 0.0f);
+
+    for (int done = 0; done < samples; done += block)
+    {
+        const int n = std::min (block, samples - done);
+        std::fill (l.begin(), l.end(), 0.0f);
+        std::fill (r.begin(), r.end(), 0.0f);
+        engine.process (l.data(), r.data(), n);
+    }
+}
+
+static void testNotchManagement()
+{
+    std::printf ("\nManuelle Notch-Verwaltung und fester Zustand\n");
+
+    Engine engine;
+    Parameters p;
+    p.mode       = Mode::Hunt;
+    p.maxNotches = 8;
+    engine.setParameters (p);
+    engine.prepare (48000.0, 128);
+
+    engine.addManualNotch (1000.0f, 40.0f, 18.0f);
+    processSilence (engine, 512);
+
+    NotchInfo info[Engine::kMaxNotches] {};
+    int count = engine.getNotchInfo (info, Engine::kMaxNotches);
+
+    char buf[160];
+    std::snprintf (buf, sizeof buf, "count=%d, freq=%.2f, q=%.1f, pinned=%d, manual=%d, id=%u",
+                   count, (double) info[0].freq, (double) info[0].q,
+                   info[0].pinned ? 1 : 0, info[0].manual ? 1 : 0, info[0].id);
+    check (count == 1, "manueller Notch wird gesetzt", buf);
+    check (std::abs (info[0].freq - 1000.0f) < 0.5f, "Frequenz stimmt", buf);
+    check (std::abs (info[0].q - 40.0f) < 0.01f, "Q stimmt", buf);
+    check (info[0].pinned && info[0].manual, "manueller Notch ist fest und markiert", buf);
+    check (info[0].id != 0, "Notch hat eine stabile ID", buf);
+
+    SavedNotch saved[4] {};
+    int savedCount = engine.getSavedNotches (saved, 4);
+    std::snprintf (buf, sizeof buf, "saved=%d, depth=%.1f", savedCount, (double) saved[0].depthDb);
+    check (savedCount == 1, "fester Notch wird zum Speichern angeboten", buf);
+    check (std::abs (saved[0].depthDb - 18.0f) < 0.6f, "gespeicherte Tiefe stimmt", buf);
+
+    engine.updateNotch (info[0].id, 1250.0f, 60.0f, 24.0f);
+    processSilence (engine, 512);
+    count = engine.getNotchInfo (info, Engine::kMaxNotches);
+
+    std::snprintf (buf, sizeof buf, "freq=%.2f, q=%.1f", (double) info[0].freq, (double) info[0].q);
+    check (count == 1 && std::abs (info[0].freq - 1250.0f) < 0.5f, "Filter laesst sich verschieben", buf);
+    check (std::abs (info[0].q - 60.0f) < 0.01f, "Q laesst sich aendern", buf);
+
+    savedCount = engine.getSavedNotches (saved, 4);
+    check (savedCount == 1 && std::abs (saved[0].depthDb - 24.0f) < 0.6f,
+           "neue Tiefe wird gespeichert", buf);
+
+    engine.removeNotch (info[0].id);
+    processSilence (engine, 48000);
+
+    std::snprintf (buf, sizeof buf, "count=%d, saved=%d",
+                   engine.getNumNotches(), engine.getSavedNotches (saved, 4));
+    check (engine.getNumNotches() == 0, "Filter laesst sich einzeln loeschen", buf);
+    check (engine.getSavedNotches (saved, 4) == 0, "geloeschter Filter ist nicht mehr im Zustand", buf);
+
+    const SavedNotch restored[2] = { { 500.0f, 25.0f, 12.0f, true, false },
+                                     { 3000.0f, 70.0f, 20.0f, true, true } };
+    engine.restoreNotches (restored, 2);
+    processSilence (engine, 512);
+    count = engine.getNotchInfo (info, Engine::kMaxNotches);
+
+    bool has500 = false, has3000 = false, allPinned = count == 2;
+    for (int i = 0; i < count; ++i)
+    {
+        has500  = has500  || std::abs (info[i].freq - 500.0f)  < 0.5f;
+        has3000 = has3000 || std::abs (info[i].freq - 3000.0f) < 0.5f;
+        allPinned = allPinned && info[i].pinned;
+    }
+
+    std::snprintf (buf, sizeof buf, "count=%d, 500=%d, 3000=%d, pinned=%d",
+                   count, has500 ? 1 : 0, has3000 ? 1 : 0, allPinned ? 1 : 0);
+    check (has500 && has3000, "gespeicherte Filter werden wiederhergestellt", buf);
+    check (allPinned, "wiederhergestellte Filter sind fest", buf);
+}
+
+static void testLockKeepsFixedFilters()
+{
+    std::printf ("\nLOCK: feste Filter werden nicht verdraengt\n");
+
+    const double sr = 48000.0;
+    const int n = (int) (sr * 3.0);
+
+    Engine engine;
+    Parameters p;
+    p.mode          = Mode::Hunt;
+    p.maxNotches    = 2;
+    p.sensitivityDb = 9.0f;
+    p.attackMs      = 60.0f;
+    p.musicGuard    = true;
+    engine.setParameters (p);
+    engine.prepare (sr, 128);
+
+    engine.addManualNotch (500.0f, 30.0f, 12.0f);
+    engine.addManualNotch (1500.0f, 30.0f, 12.0f);
+    processSilence (engine, 512);
+
+    auto howl = addHowls (n, sr, { { 900.0, 0.2, 1.2, 0.001, 0.25 } });
+    auto l = howl, r = howl;
+    processStereo (engine, l, r, 128);
+
+    NotchInfo info[Engine::kMaxNotches] {};
+    const int count = engine.getNotchInfo (info, Engine::kMaxNotches);
+
+    bool has500 = false, has1500 = false, allPinned = count == 2;
+    for (int i = 0; i < count; ++i)
+    {
+        has500  = has500  || std::abs (info[i].freq - 500.0f)  < 0.5f;
+        has1500 = has1500 || std::abs (info[i].freq - 1500.0f) < 0.5f;
+        allPinned = allPinned && info[i].pinned;
+    }
+
+    char buf[128];
+    std::snprintf (buf, sizeof buf, "count=%d, 500=%d, 1500=%d",
+                   count, has500 ? 1 : 0, has1500 ? 1 : 0);
+    check (has500 && has1500, "feste Filter bleiben bei neuem Howl stehen", buf);
+    check (allPinned, "feste Filter bleiben gesperrt", buf);
+
+    engine.lockAllNotches (false);
+    processSilence (engine, 512);
+    const int afterUnlock = engine.getNumNotches();
+    std::snprintf (buf, sizeof buf, "count=%d", afterUnlock);
+    check (afterUnlock == 2, "Entsperren entfernt keine Filter", buf);
 }
 
 static void testFftRoundTrip()
@@ -1248,6 +1392,8 @@ int main()
     testAiMaskAssist();
     testBuiltinModelOnMusic();
     testNotchBudget();
+    testNotchManagement();
+    testLockKeepsFixedFilters();
 
     std::printf ("\n-----------------------------\n");
     std::printf ("%d Checks, %d Fehler\n", gChecks, gFailures);

@@ -47,7 +47,8 @@ public:
 };
 
 //==============================================================================
-class SpectrumDisplay : public juce::Component
+class SpectrumDisplay : public juce::Component,
+                        public juce::SettableTooltipClient
 {
 public:
     explicit SpectrumDisplay (DeFeedbackAudioProcessor&);
@@ -55,13 +56,32 @@ public:
     void paint (juce::Graphics&) override;
     void refresh();
 
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+
     static float xForFreq (float freq, juce::Rectangle<float> area);
     static float yForDb (float db, juce::Rectangle<float> area);
 
 private:
+    juce::Rectangle<float> plotArea() const;
+    float freqForX (float x, juce::Rectangle<float> area) const;
+    int findNotchAt (juce::Point<float> position) const;
+    void syncNotches();
+
     DeFeedbackAudioProcessor& processor;
 
     std::array<float, defb::Engine::kDisplayBins> smoothed {};
+    std::array<float, defb::Engine::kDisplayBins> floorCurve {};
+    defb::NotchInfo notches[defb::Engine::kMaxNotches] {};
+    int numNotches = 0;
+    uint32_t selectedId = 0;
+    uint32_t dragId = 0;
+    float dragStartDepth = 18.0f;
+    float dragStartY = 0.0f;
     bool primed = false;
 };
 
@@ -89,6 +109,7 @@ private:
                   std::function<juce::String (double)> format);
     void updateModeButtons();
     void updateStatus();
+    void updateLockButton();
 
     DeFeedbackAudioProcessor& processor;
 
@@ -103,8 +124,10 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> aiAttachment;
     juce::TextButton autoQButton { "AUTO Q" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoQAttachment;
+    juce::TextButton lockButton { "LOCK" };
     juce::TextButton clearButton { "CLEAR" };
     juce::Label statusLabel;
+    juce::TooltipWindow tooltipWindow { this, 700 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeFeedbackAudioProcessorEditor)
 };

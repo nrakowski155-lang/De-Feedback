@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <vector>
 
 #include "../ai/AiTypes.h"
@@ -26,7 +27,7 @@ enum class Mode
 struct Parameters
 {
     float sensitivityDb = 9.0f;   // how far a peak must stick out of the local spectrum
-    int   maxNotches    = 8;      // 1 .. 12
+    int   maxNotches    = 8;      // 1 .. 24
     float depthDb       = 18.0f;  // notch depth (adaptive: 80 .. 100 % of this)
     float q             = 16.0f;  // manual notch width, or upper bound when autoQ
     float attackMs      = 60.0f;  // how long a peak must persist before it is cut
@@ -47,6 +48,20 @@ struct NotchInfo
     float gainDb  = 0.0f;
     float levelDb = -120.0f;
     float q       = 16.0f;
+    uint32_t id   = 0;       // stable while the notch lives
+    bool  pinned  = false;   // fixed filter: no retune, no release, no stealing
+    bool  manual  = false;   // placed or edited by the user
+};
+
+// Serialised form of a fixed filter in the host state. Only pinned notches
+// are saved; a dynamic notch is transient by definition.
+struct SavedNotch
+{
+    float freq    = 0.0f;
+    float q       = 16.0f;
+    float depthDb = 18.0f;   // positive amount of cut
+    bool  pinned  = true;
+    bool  manual  = false;
 };
 
 struct AiState
@@ -99,7 +114,7 @@ public:
     static constexpr int kPatchFrames = ai::kPatchFrames;
     static constexpr int kPatchSize   = ai::kPatchSize;
     static constexpr int kMaxTracks   = 32;
-    static constexpr int kMaxNotches  = 12;
+    static constexpr int kMaxNotches  = 24;
     static constexpr int kDisplayBins = 1024;
     static constexpr int kConfirmEvery = 2;            // ~11 ms at 48 kHz: exact
                                                        // frequency and Q early
@@ -115,8 +130,12 @@ public:
     static constexpr float kOnsetQScale = 0.6f;        // wide + shallow: covers the
                                                        // coarse onset frequency
     static constexpr float kEngageMs   = 5.0f;         // gain ramp of the notch
-    static constexpr float kMinAutoQ   = 10.0f;        // narrow, voice-safe notches
-    static constexpr float kMaxAutoQ   = 30.0f;
+    static constexpr float kMinAutoQ   = 12.0f;        // narrow, voice-safe notches
+    static constexpr float kMaxAutoQ   = 80.0f;        // reached only when WIDTH asks for it
+    static constexpr float kInitialQMax = 30.0f;       // engage wide, then narrow:
+                                                       // a very narrow notch on a
+                                                       // still-moving howl misses it
+    static constexpr float kAutoQSlew   = 0.04f;       // per analysis frame (~5 ms)
     static constexpr int kTrendFrames  = 9;            // ~48 ms growth regression: a
                                                        // single frame difference is
                                                        // too noisy to extrapolate
@@ -141,7 +160,18 @@ public:
     void process (float* left, float* right, int numSamples) noexcept;
 
     // Releases every notch (short fade, no click) and forgets the learned set.
-    void clearNotches() noexcept;
+    void clearNotches();
+
+    // ---- notch management (message thread, lock-free towards the audio thread)
+    // Commands are queued and applied at the start of the next process() call.
+    // They never touch engine state directly, so the audio thread takes no locks.
+    void addManualNotch (float freqHz, float q, float depthDb);
+    void updateNotch (uint32_t id, float freqHz, float q, float depthDb);
+    void removeNotch (uint32_t id);
+    void setNotchPinned (uint32_t id, bool pinned);
+    void lockAllNotches (bool locked);
+    void restoreNotches (const SavedNotch* notches, int count);
+    int  getSavedNotches (SavedNotch* out, int maxOut) const noexcept;
 
     int  getNotchInfo (NotchInfo* out, int maxOut) const noexcept;
     int  getNumNotches() const noexcept;
@@ -206,6 +236,10 @@ private:
         float boostDb    = 0.0f; // extra depth while the howl keeps climbing
         int   track      = -1;
         int64_t age      = 0;
+        uint32_t id      = 0;    // stable identifier for the GUI
+        bool  pinned     = false;// fixed filter: frozen design, never stolen
+        bool  manual     = false;// user placed or edited it
+        bool  removed    = false;// fading out after a manual removal
         // last design the coefficients were built from (skips needless trig and
         // keeps a settled notch from being re-designed 30 times per second)
         float coeffFreq  = -1.0f;
@@ -223,8 +257,33 @@ private:
         float aiConfidence = 0.0f;
     };
 
+    struct Command
+    {
+        enum class Type : uint8_t
+        {
+            clear,
+            add,
+            update,
+            remove,
+            pin,
+            pinAll,
+            restore
+        };
+
+        Type     type    = Type::clear;
+        uint32_t id      = 0;
+        float    freq    = 0.0f;
+        float    q       = 16.0f;
+        float    depthDb = 18.0f;
+        bool     pinned  = false;
+        int      count   = 0;
+        SavedNotch saved[kMaxNotches] {};
+    };
+
     void  analyzeFrame() noexcept;
     void  pushSample (float s) noexcept;
+    bool  postCommand (const Command& command);
+    bool  applyCommands() noexcept; // audio thread only; true if state changed
     float depthBasisDb (const Track& track) const noexcept;
     void refineTracks() noexcept;
     void fillPatchFrame() noexcept;
@@ -277,6 +336,14 @@ private:
     std::array<Track, kMaxTracks> tracks_ {};
     std::array<Notch, kMaxNotches> notches_ {};
 
+    // UI -> audio command queue. Only the producer side needs a lock, because
+    // both the editor and the host state restore can post; the audio thread
+    // only pops and never waits.
+    ai::SpscQueue<Command, 64> commandQueue_ {};
+    std::mutex commandMutex_;
+    std::atomic<bool> clearPending_ { false };
+    uint32_t nextNotchId_ = 1;
+
     // ---- AI worker communication ----
     ai::SpscQueue<ai::Mask, 8> aiQueue_ {};
     ai::Mask latestMask_ {};
@@ -298,6 +365,10 @@ private:
         float notchFreq[kMaxNotches] {};
         float notchGain[kMaxNotches] {};
         float notchQ[kMaxNotches] {};
+        float notchTarget[kMaxNotches] {};
+        uint32_t notchId[kMaxNotches] {};
+        bool  notchPinned[kMaxNotches] {};
+        bool  notchManual[kMaxNotches] {};
         int   numNotches = 0;
         int   hunting    = 0;
         float sensitivity = 9.0f;

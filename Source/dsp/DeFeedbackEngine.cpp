@@ -126,6 +126,10 @@ void Engine::reset()
     }
 
     aiQueue_.clear();
+
+    // Pending user commands survive a prepare(): a host may restore the plugin
+    // state before the first prepareToPlay(), and that restore must not be lost.
+    nextNotchId_  = 1;
     latestMask_   = ai::Mask {};
     haveMask_     = false;
     maskFresh_    = false;
@@ -145,7 +149,7 @@ void Engine::setParameters (const Parameters& p)
     params_.sensitivityDb = std::clamp (params_.sensitivityDb, 3.0f, 30.0f);
     params_.maxNotches    = std::clamp (params_.maxNotches, 1, (int) kMaxNotches);
     params_.depthDb       = std::clamp (params_.depthDb, 0.0f, 36.0f);
-    params_.q             = std::clamp (params_.q, 2.0f, 48.0f);
+    params_.q             = std::clamp (params_.q, 2.0f, 80.0f);
     params_.attackMs      = std::clamp (params_.attackMs, 10.0f, 4000.0f);
     params_.releaseMs     = std::clamp (params_.releaseMs, 100.0f, 60000.0f);
     params_.lowFreq       = std::clamp (params_.lowFreq, 20.0f, 1000.0f);
@@ -156,30 +160,47 @@ void Engine::setParameters (const Parameters& p)
 
     if (modeChanged)
     {
-        // Never carry stale filter state into a new mode.
+        // Never carry stale filter state into a new mode. Fixed filters are
+        // user state, not detector state: they survive a mode change.
         for (auto& n : notches_)
         {
+            if (! n.active || n.pinned)
+                continue;
+
             n = Notch {};
             n.state[0].reset();
             n.state[1].reset();
         }
+        for (auto& n : notches_)
+            if (n.active && n.pinned)
+                n.track = -1;
+
         for (auto& t : tracks_)
             t = Track {};
         clearing_ = false;
     }
 
-    // A reduced notch budget releases the surplus filters immediately.
+    // A reduced notch budget releases the surplus dynamic filters immediately.
+    // Pinned filters are user state and stay; they still count against the
+    // budget, so no new automatic filter is added above the limit.
     int used = 0;
     for (auto& n : notches_)
     {
         if (! n.active)
             continue;
-        if (++used > params_.maxNotches)
+
+        ++used;
+
+        if (n.pinned)
+            continue;
+
+        if (used > params_.maxNotches)
         {
             if (n.track >= 0)
                 tracks_[(size_t) n.track].notch = -1;
             n.targetDb = 0.0f;
             n.track    = -1;
+            n.removed  = true;
         }
     }
 
@@ -187,21 +208,13 @@ void Engine::setParameters (const Parameters& p)
         publishSnapshot();
 }
 
-void Engine::clearNotches() noexcept
+void Engine::clearNotches()
 {
-    for (auto& t : tracks_)
-        t = Track {};
+    Command command;
+    command.type = Command::Type::clear;
 
-    for (auto& n : notches_)
-    {
-        if (n.active)
-        {
-            n.targetDb = 0.0f;
-            n.track    = -1;
-        }
-    }
-
-    clearing_ = true;
+    if (postCommand (command))
+        clearPending_.store (true, std::memory_order_release);
 }
 
 void Engine::pushSample (float s) noexcept
@@ -227,8 +240,17 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
     if (left == nullptr || numSamples <= 0)
         return;
 
+    // Apply queued user edits at the audio-thread boundary. This is the only
+    // place where notch state is changed from outside the DSP.
+    const bool commandsChanged = applyCommands();
+
     if (params_.mode == Mode::Off)
+    {
+        if (commandsChanged)
+            publishSnapshot();
+
         return; // untouched, bit-exact bypass
+    }
 
     // ---- 1. analysis of the incoming (pre-notch) signal ----
     int offset    = 0;
@@ -304,8 +326,11 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
             if (n.gainDb > -0.02f && n.targetDb >= 0.0f)
             {
                 // fully released -> give the slot back
-                n.active = false;
-                n.track  = -1;
+                n.active  = false;
+                n.track   = -1;
+                n.pinned  = false;
+                n.manual  = false;
+                n.removed = false;
                 n.state[0].reset();
                 n.state[1].reset();
                 continue;
@@ -392,7 +417,7 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
     }
 
     // ---- 4. GUI snapshot at ~20 Hz ----
-    if (++snapshotCounter_ >= 4)
+    if (commandsChanged || ++snapshotCounter_ >= 4)
     {
         snapshotCounter_ = 0;
         publishSnapshot();
@@ -922,9 +947,19 @@ void Engine::analyzeFrame() noexcept
 
         // A howl either keeps climbing, stands far out of the mix, or the
         // trained model is confident that this band is feedback.
+        // A peak that is still far below the programme may be a musical
+        // resonance fading in with the arrangement. Cutting it would dull the
+        // voice for no audible benefit. The proactive and onset lanes already
+        // cover the case where such a peak is about to become audible.
+        const bool audibleRisk = aboveProgramme >= -15.0f || aiTrust;
+
+        // A steady, strong peak without growth is only trusted when it is
+        // louder than the whole programme. Real feedback that loud is audible
+        // and must be cut, rising or not.
         const bool trusted = ! params_.musicGuard
                           || aiTrust
-                          || (! musical && (rising || (strongPeak && aboveProgramme >= -6.0f)));
+                          || (! musical && audibleRisk
+                              && (rising || (strongPeak && aboveProgramme >= 0.0f)));
 
         // Fast lane: dominant, climbing, clearly not a played note. The
         // narrowness and harmonic checks have already rejected music, so
@@ -988,6 +1023,11 @@ void Engine::analyzeFrame() noexcept
             auto& notch = notches_[(size_t) track.notch];
             notch.levelDb = track.levelDb;
 
+            // A fixed filter is frozen on purpose: no retune, no extra depth,
+            // no expiry and no dynamic release. That is what LOCK promises.
+            if (notch.pinned)
+                continue;
+
             // A shallow onset cut that never turned into a real howl expires:
             // it was a hunch, not a latched notch. The track itself stays alive
             // so a steady resonance (a quiet one that only the AI mask lifts
@@ -1003,7 +1043,12 @@ void Engine::analyzeFrame() noexcept
                     notch.freq += 0.15f * diff; // slow retune, no zipper
 
                 if (params_.autoQ && track.q > 0.0f)
-                    notch.q += 0.10f * (std::clamp (track.q, kMinAutoQ, kMaxAutoQ) - notch.q);
+                {
+                    // WIDTH is the upper bound in Auto-Q mode: the engineer
+                    // decides how narrow the automatic notch may become.
+                    const float autoLimit = std::clamp (params_.q, kMinAutoQ, kMaxAutoQ);
+                    notch.q += kAutoQSlew * (std::clamp (track.q, kMinAutoQ, autoLimit) - notch.q);
+                }
 
                 // A resonance that keeps climbing is not yet tamed. The extra
                 // depth follows the measured growth rate directly: a first-order
@@ -1207,10 +1252,11 @@ void Engine::allocateNotch (int trackIndex, bool preliminary) noexcept
     auto& track = tracks_[(size_t) trackIndex];
     const int maxNotches = std::clamp (params_.maxNotches, 1, (int) kMaxNotches);
 
-    // never double-cut the same frequency twice
+    // never double-cut the same frequency twice; a notch that is already
+    // fading out is not a valid target for a new track
     for (const auto& n : notches_)
     {
-        if (! n.active)
+        if (! n.active || n.removed)
             continue;
 
         if (std::abs (std::log2 (n.freq / std::max (track.freq, 1.0f))) < 0.03f)
@@ -1250,6 +1296,15 @@ void Engine::allocateNotch (int trackIndex, bool preliminary) noexcept
         {
             auto& n = notches_[(size_t) i];
 
+            if (n.pinned)
+                continue; // a fixed filter is never stolen
+
+            if (n.removed)
+            {
+                slot = i;
+                break;
+            }
+
             if (n.track >= 0)
             {
                 const auto& other = tracks_[(size_t) n.track];
@@ -1285,14 +1340,22 @@ void Engine::allocateNotch (int trackIndex, bool preliminary) noexcept
     const float qBasis = track.q > 0.0f ? track.q : params_.q;
 
     notch = Notch {};
+    notch.id       = nextNotchId_++;
+    if (nextNotchId_ == 0)
+        nextNotchId_ = 1;
     notch.active   = true;
     notch.freq     = track.freq;
     notch.gainDb   = 0.0f;
     notch.targetDb = -depth;
     notch.levelDb  = track.levelDb;
+    // Auto-Q engages wide and narrows over the next few hundred milliseconds.
+    // A narrow notch is right for a settled howl, but a howl that is still
+    // moving can slip out of it; the wide engagement is the safety margin.
+    const float autoLimit   = std::clamp (params_.q, kMinAutoQ, kMaxAutoQ);
+    const float engageLimit = std::min (autoLimit, kInitialQMax);
     notch.q        = preliminary
                        ? std::clamp (qBasis * kOnsetQScale, 3.0f, 12.0f)
-                       : (params_.autoQ ? std::clamp (qBasis, kMinAutoQ, kMaxAutoQ)
+                       : (params_.autoQ ? std::clamp (qBasis, kMinAutoQ, engageLimit)
                                         : params_.q);
     notch.track    = trackIndex;
     notch.age      = frameCount_;
@@ -1315,12 +1378,347 @@ void Engine::freeNotch (int notchIndex) noexcept
         return;
 
     auto& n = notches_[(size_t) notchIndex];
-    n.active = false;
-    n.track  = -1;
-    n.gainDb = 0.0f;
+    n.active  = false;
+    n.track   = -1;
+    n.pinned  = false;
+    n.manual  = false;
+    n.removed = false;
+    n.gainDb  = 0.0f;
     n.targetDb = 0.0f;
     n.state[0].reset();
     n.state[1].reset();
+}
+
+bool Engine::postCommand (const Command& command)
+{
+    // The producer side is serialised: the editor and a host state restore can
+    // both post. The consumer (audio thread) never touches this mutex.
+    std::lock_guard<std::mutex> lock (commandMutex_);
+    return commandQueue_.push (command);
+}
+
+void Engine::addManualNotch (float freqHz, float q, float depthDb)
+{
+    Command command;
+    command.type    = Command::Type::add;
+    command.freq    = freqHz;
+    command.q       = q;
+    command.depthDb = depthDb;
+    postCommand (command);
+}
+
+void Engine::updateNotch (uint32_t id, float freqHz, float q, float depthDb)
+{
+    Command command;
+    command.type    = Command::Type::update;
+    command.id      = id;
+    command.freq    = freqHz;
+    command.q       = q;
+    command.depthDb = depthDb;
+    postCommand (command);
+}
+
+void Engine::removeNotch (uint32_t id)
+{
+    Command command;
+    command.type = Command::Type::remove;
+    command.id   = id;
+    postCommand (command);
+}
+
+void Engine::setNotchPinned (uint32_t id, bool pinned)
+{
+    Command command;
+    command.type   = Command::Type::pin;
+    command.id     = id;
+    command.pinned = pinned;
+    postCommand (command);
+}
+
+void Engine::lockAllNotches (bool locked)
+{
+    Command command;
+    command.type   = Command::Type::pinAll;
+    command.pinned = locked;
+    postCommand (command);
+}
+
+void Engine::restoreNotches (const SavedNotch* notches, int count)
+{
+    Command command;
+    command.type  = Command::Type::restore;
+    command.count = std::clamp (count, 0, (int) kMaxNotches);
+
+    if (notches != nullptr)
+        for (int i = 0; i < command.count; ++i)
+            command.saved[i] = notches[i];
+
+    if (postCommand (command))
+        clearPending_.store (false, std::memory_order_release);
+}
+
+int Engine::getSavedNotches (SavedNotch* out, int maxOut) const noexcept
+{
+    if (out == nullptr || maxOut <= 0)
+        return 0;
+
+    // A queued CLEAR is user intent: report an empty set even before the audio
+    // thread has applied the fade, so the host cannot save a cleared set.
+    if (clearPending_.load (std::memory_order_acquire))
+        return 0;
+
+    for (int attempt = 0; attempt < 4; ++attempt)
+    {
+        const uint32_t s1 = snapshotSeq_.load (std::memory_order_acquire);
+        if (s1 & 1u)
+            continue;
+
+        const auto& snap = snapshot_[snapshotIndex_.load (std::memory_order_relaxed) ^ 1];
+        int count = 0;
+
+        for (int i = 0; i < snap.numNotches && count < maxOut; ++i)
+        {
+            if (! snap.notchPinned[i])
+                continue;
+
+            out[count].freq    = snap.notchFreq[i];
+            out[count].q       = snap.notchQ[i];
+            out[count].depthDb = std::clamp (-snap.notchTarget[i], 0.0f, 36.0f);
+            out[count].pinned  = true;
+            out[count].manual  = snap.notchManual[i];
+            ++count;
+        }
+
+        const uint32_t s2 = snapshotSeq_.load (std::memory_order_acquire);
+        if (s1 == s2)
+            return count;
+    }
+
+    return 0;
+}
+
+bool Engine::applyCommands() noexcept
+{
+    bool changed = false;
+    Command command;
+
+    auto slotForNewNotch = [this]() noexcept -> int
+    {
+        for (int i = 0; i < (int) kMaxNotches; ++i)
+            if (! notches_[(size_t) i].active)
+                return i;
+
+        // No free slot: reuse a fading or removed one first, then steal the
+        // quietest dynamic filter. A fixed filter is never taken.
+        int    quietest = -1;
+        float  level    = 1.0e9f;
+
+        for (int i = 0; i < (int) kMaxNotches; ++i)
+        {
+            auto& n = notches_[(size_t) i];
+
+            if (! n.active || n.pinned)
+                continue;
+
+            if (n.removed || n.targetDb >= 0.0f)
+                return i;
+
+            if (n.levelDb < level)
+            {
+                level    = n.levelDb;
+                quietest = i;
+            }
+        }
+
+        return quietest;
+    };
+
+    auto detachTrack = [this] (int slot) noexcept
+    {
+        auto& n = notches_[(size_t) slot];
+
+        if (n.track >= 0)
+        {
+            auto& track = tracks_[(size_t) n.track];
+
+            if (track.notch == slot)
+            {
+                track.notch      = -1;
+                track.evidence   = 0.0f;
+                track.onsetTried = true;
+            }
+        }
+    };
+
+    auto nextId = [this]() noexcept
+    {
+        const uint32_t id = nextNotchId_++;
+        if (nextNotchId_ == 0)
+            nextNotchId_ = 1;
+        return id;
+    };
+
+    while (commandQueue_.pop (command))
+    {
+        changed = true;
+
+        switch (command.type)
+        {
+            case Command::Type::clear:
+            {
+                for (auto& track : tracks_)
+                    track = Track {};
+
+                for (auto& n : notches_)
+                {
+                    if (! n.active)
+                        continue;
+
+                    n.targetDb = 0.0f;
+                    n.pinned   = false;
+                    n.manual   = false;
+                    n.removed  = false;
+                    n.track    = -1;
+                    n.boostDb  = 0.0f;
+                }
+
+                clearing_ = true;
+                clearPending_.store (false, std::memory_order_release);
+                break;
+            }
+
+            case Command::Type::restore:
+            {
+                // Host state restore is not a live edit: start from a clean,
+                // click-free set of filters and rebuild it from the saved list.
+                for (auto& n : notches_)
+                {
+                    n = Notch {};
+                    n.state[0].reset();
+                    n.state[1].reset();
+                }
+
+                for (auto& track : tracks_)
+                    track = Track {};
+
+                clearing_ = false;
+                clearPending_.store (false, std::memory_order_release);
+
+                const int count = std::clamp (command.count, 0, (int) kMaxNotches);
+
+                for (int i = 0; i < count; ++i)
+                {
+                    const auto& source = command.saved[i];
+                    auto& n = notches_[(size_t) i];
+
+                    n.active   = true;
+                    n.id       = nextId();
+                    n.freq     = std::clamp (source.freq, 20.0f, (float) (sampleRate_ * 0.48));
+                    n.q        = std::clamp (source.q, 2.0f, 80.0f);
+                    n.targetDb = -std::clamp (source.depthDb, 0.0f, 36.0f);
+                    n.gainDb   = 0.0f;
+                    n.levelDb  = -120.0f;
+                    n.pinned   = true;
+                    n.manual   = source.manual;
+                    n.track    = -1;
+                    n.coeffFreq = -1.0f;
+                }
+                break;
+            }
+
+            case Command::Type::add:
+            {
+                const int slot = slotForNewNotch();
+
+                if (slot < 0)
+                    break; // every slot is a fixed filter: user must clear one
+
+                detachTrack (slot);
+
+                auto& n = notches_[(size_t) slot];
+                n = Notch {};
+                n.active   = true;
+                n.id       = nextId();
+                n.freq     = std::clamp (command.freq, 20.0f, (float) (sampleRate_ * 0.48));
+                n.q        = std::clamp (command.q > 0.0f ? command.q : params_.q, 2.0f, 80.0f);
+                n.targetDb = -std::clamp (command.depthDb > 0.0f ? command.depthDb : params_.depthDb,
+                                          0.0f, 36.0f);
+                n.gainDb   = 0.0f;
+                n.levelDb  = -120.0f;
+                n.pinned   = true;
+                n.manual   = true;
+                n.track    = -1;
+                n.coeffFreq = -1.0f;
+                n.state[0].reset();
+                n.state[1].reset();
+                break;
+            }
+
+            case Command::Type::update:
+            {
+                for (auto& n : notches_)
+                {
+                    if (! n.active || n.removed || n.id != command.id)
+                        continue;
+
+                    n.freq     = std::clamp (command.freq, 20.0f, (float) (sampleRate_ * 0.48));
+                    n.q        = std::clamp (command.q, 2.0f, 80.0f);
+                    n.targetDb = -std::clamp (command.depthDb, 0.0f, 36.0f);
+                    n.pinned   = true;
+                    n.manual   = true;
+                    n.boostDb  = 0.0f;
+                    n.coeffFreq = -1.0f;
+                    break;
+                }
+                break;
+            }
+
+            case Command::Type::remove:
+            {
+                for (int i = 0; i < (int) kMaxNotches; ++i)
+                {
+                    auto& n = notches_[(size_t) i];
+
+                    if (! n.active || n.id != command.id)
+                        continue;
+
+                    detachTrack (i);
+                    n.track    = -1;
+                    n.removed  = true;
+                    n.pinned   = false;
+                    n.manual   = false;
+                    n.targetDb = 0.0f;
+                    n.boostDb  = 0.0f;
+                    break;
+                }
+                break;
+            }
+
+            case Command::Type::pin:
+            {
+                for (auto& n : notches_)
+                {
+                    if (! n.active || n.removed || n.id != command.id)
+                        continue;
+
+                    n.pinned = command.pinned;
+                    break;
+                }
+                break;
+            }
+
+            case Command::Type::pinAll:
+            {
+                for (auto& n : notches_)
+                    if (n.active && ! n.removed)
+                        n.pinned = command.pinned;
+
+                break;
+            }
+        }
+    }
+
+    return changed;
 }
 
 void Engine::publishSnapshot() noexcept
@@ -1339,11 +1737,15 @@ void Engine::publishSnapshot() noexcept
     int count = 0;
     for (const auto& n : notches_)
     {
-        if (n.active && count < kMaxNotches)
+        if (n.active && ! n.removed && count < kMaxNotches)
         {
-            snap.notchFreq[count] = n.freq;
-            snap.notchGain[count] = n.gainDb;
-            snap.notchQ[count]    = n.q;
+            snap.notchFreq[count]   = n.freq;
+            snap.notchGain[count]   = n.gainDb;
+            snap.notchQ[count]      = n.q;
+            snap.notchTarget[count] = n.targetDb;
+            snap.notchId[count]     = n.id;
+            snap.notchPinned[count] = n.pinned;
+            snap.notchManual[count] = n.manual;
             ++count;
         }
     }
@@ -1413,6 +1815,9 @@ int Engine::getNotchInfo (NotchInfo* out, int maxOut) const noexcept
             out[i].gainDb  = snap.notchGain[i];
             out[i].levelDb = -120.0f;
             out[i].q       = snap.notchQ[i];
+            out[i].id      = snap.notchId[i];
+            out[i].pinned  = snap.notchPinned[i];
+            out[i].manual  = snap.notchManual[i];
         }
 
         const uint32_t s2 = snapshotSeq_.load (std::memory_order_acquire);

@@ -130,7 +130,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DeFeedbackAudioProcessor::cr
 
     params.push_back (std::make_unique<AudioParameterFloat> (
         ParameterID { "width", 1 }, "Notch Width",
-        NormalisableRange<float> (2.0f, 48.0f, 0.5f), 16.0f,
+        skewedRange (2.0f, 80.0f, 20.0f), 16.0f,
         AudioParameterFloatAttributes().withLabel ("Q")));
 
     params.push_back (std::make_unique<AudioParameterFloat> (
@@ -163,6 +163,40 @@ juce::AudioProcessorValueTreeState::ParameterLayout DeFeedbackAudioProcessor::cr
         ParameterID { "autoQ", 1 }, "Auto Q", true));
 
     return { params.begin(), params.end() };
+}
+
+//==============================================================================
+namespace
+{
+    struct FactoryPreset
+    {
+        const char* name;
+        int   mode;
+        float sensitivity;
+        int   maxNotches;
+        float depth;
+        float width;
+        float attack;
+        float release;
+        float low;
+        float high;
+        bool  guard;
+        bool  ai;
+        bool  autoQ;
+    };
+
+    // The five starting points cover the workflows this plugin is built for.
+    // WIDTH is the Auto-Q upper bound, so a higher value means narrower notches.
+    constexpr int kNumFactoryPresets = 5;
+
+    const FactoryPreset factoryPresets[kNumFactoryPresets] =
+    {
+        { "Live Vocal",    1,  9.0f,  8, 18.0f, 16.0f,  60.0f, 2500.0f, 40.0f, 16000.0f, true, true, true },
+        { "Monitor Safe",  1,  7.0f, 16, 24.0f, 16.0f,  40.0f, 2500.0f, 40.0f, 16000.0f, true, true, true },
+        { "Studio Dynamic",2, 10.0f, 16, 18.0f, 24.0f, 100.0f, 4000.0f, 40.0f, 16000.0f, true, true, true },
+        { "Speech",        1,  8.0f, 16, 20.0f, 20.0f,  30.0f, 1500.0f, 80.0f, 12000.0f, true, true, true },
+        { "Full Band",     1, 11.0f, 24, 15.0f, 12.0f, 100.0f, 3000.0f, 50.0f, 18000.0f, true, true, true }
+    };
 }
 
 //==============================================================================
@@ -314,6 +348,48 @@ void DeFeedbackAudioProcessor::clearNotches()
     engine.clearNotches();
 }
 
+const juce::String DeFeedbackAudioProcessor::getProgramName (int index)
+{
+    if (index < 0 || index >= kNumFactoryPresets)
+        return {};
+
+    return factoryPresets[index].name;
+}
+
+void DeFeedbackAudioProcessor::setCurrentProgram (int index)
+{
+    if (index < 0 || index >= kNumFactoryPresets)
+        return;
+
+    currentProgram = index;
+    const auto& preset = factoryPresets[index];
+
+    auto setValue = [this] (const char* id, float value)
+    {
+        if (auto* param = apvts.getParameter (id))
+            param->setValueNotifyingHost (param->convertTo0to1 (value));
+    };
+
+    auto setBool = [this] (const char* id, bool value)
+    {
+        if (auto* param = apvts.getParameter (id))
+            param->setValueNotifyingHost (value ? 1.0f : 0.0f);
+    };
+
+    setValue ("mode",        (float) preset.mode);
+    setValue ("sensitivity", preset.sensitivity);
+    setValue ("maxNotches",  (float) preset.maxNotches);
+    setValue ("depth",       preset.depth);
+    setValue ("width",       preset.width);
+    setValue ("attack",      preset.attack);
+    setValue ("release",     preset.release);
+    setValue ("lowFreq",     preset.low);
+    setValue ("highFreq",    preset.high);
+    setBool  ("musicGuard",  preset.guard);
+    setBool  ("aiAssist",    preset.ai);
+    setBool  ("autoQ",       preset.autoQ);
+}
+
 juce::AudioProcessorEditor* DeFeedbackAudioProcessor::createEditor()
 {
     return new DeFeedbackAudioProcessorEditor (*this);
@@ -321,18 +397,70 @@ juce::AudioProcessorEditor* DeFeedbackAudioProcessor::createEditor()
 
 void DeFeedbackAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (auto xml = apvts.copyState().createXml())
+    // Keep the learned fixed filters in the host state. They are the result of
+    // a ring-out and must survive a project reload; dynamic notches are
+    // transient and are deliberately not saved.
+    auto state = apvts.copyState();
+    state.removeChild (state.getChildWithName ("NOTCHES"), nullptr);
+
+    if (auto xml = state.createXml())
+    {
+        xml->setAttribute ("stateVersion", 2);
+        xml->setAttribute ("program", currentProgram);
+
+        auto* list = xml->createNewChildElement ("NOTCHES");
+        defb::SavedNotch saved[defb::Engine::kMaxNotches] {};
+        const int count = engine.getSavedNotches (saved, defb::Engine::kMaxNotches);
+
+        for (int i = 0; i < count; ++i)
+        {
+            auto* notch = list->createNewChildElement ("NOTCH");
+            notch->setAttribute ("freq",   (double) saved[i].freq);
+            notch->setAttribute ("q",      (double) saved[i].q);
+            notch->setAttribute ("depth",  (double) saved[i].depthDb);
+            notch->setAttribute ("manual", saved[i].manual ? 1 : 0);
+        }
+
         copyXmlToBinary (*xml, destData);
+    }
 }
 
 void DeFeedbackAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
     {
-        if (xml->hasTagName (apvts.state.getType()))
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+        if (! xml->hasTagName (apvts.state.getType()))
+            return;
 
-        engine.clearNotches();
+        const int program = xml->getIntAttribute ("program", 0);
+        currentProgram = program >= 0 && program < kNumFactoryPresets ? program : 0;
+
+        defb::SavedNotch saved[defb::Engine::kMaxNotches] {};
+        int count = 0;
+
+        if (auto* list = xml->getChildByName ("NOTCHES"))
+        {
+            for (auto* notch = list->getFirstChildElement();
+                 notch != nullptr && count < defb::Engine::kMaxNotches;
+                 notch = notch->getNextElement())
+            {
+                if (! notch->hasTagName ("NOTCH"))
+                    continue;
+
+                saved[count].freq    = (float) notch->getDoubleAttribute ("freq", 1000.0);
+                saved[count].q       = (float) notch->getDoubleAttribute ("q", 16.0);
+                saved[count].depthDb = (float) notch->getDoubleAttribute ("depth", 18.0);
+                saved[count].pinned  = true;
+                saved[count].manual  = notch->getIntAttribute ("manual", 0) != 0;
+                ++count;
+            }
+        }
+
+        auto tree = juce::ValueTree::fromXml (*xml);
+        tree.removeChild (tree.getChildWithName ("NOTCHES"), nullptr);
+        apvts.replaceState (tree);
+
+        engine.restoreNotches (saved, count);
     }
 }
 

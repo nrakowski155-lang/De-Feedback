@@ -8,16 +8,20 @@ den Rest des Programms anzufassen.
 Vorbild ist der Arbeitsablauf von *Waves Feedback Hunter* bzw. *De-Feedback*:
 live einschleifen, Monitoranlage ausklingeln lassen, Notches setzen, fertig.
 
-Die Oberfläche zeigt das Live-Spektrum, markiert jede gesetzte Frequenz mit
-Frequenzlabel und bietet sechs Regler plus Frequenzbereich, Music-Guard-,
-AI- und AUTO-Q-Schalter sowie einen CLEAR-Button.
+Die Oberfläche zeigt das Live-Spektrum mit Spektralboden und Filterkurve,
+markiert jede gesetzte Frequenz mit Frequenzlabel und Tiefe und bietet sechs
+Regler plus Frequenzbereich, Music-Guard-, AI-, AUTO-Q- und LOCK-Schalter
+sowie einen CLEAR-Button. Filter lassen sich per Doppelklick setzen, mit der
+Maus ziehen, per Mausrad in Q ändern und per Rechtsklick einzeln löschen.
 
 Die zweite Ausbaustufe heißt **ResonanceAI**: ein kleines CNN+GRU-Modell
 (ca. 1,21 Mio. Parameter, FP16, Core ML) liefert eine Bandmaske, die der
 DSP-Engine als zusätzliche Evidenz dient. Ohne installiertes Modell läuft ein
 konservativer Built-in-Scorer; ohne frische Maske fällt die Engine automatisch
 auf den reinen DSP-Pfad zurück. Details in [training/README.md](training/README.md)
-und [docs/resonance-ai.md](docs/resonance-ai.md).
+und [docs/resonance-ai.md](docs/resonance-ai.md). Der Vergleich mit
+professionellen Feedback-Suppressoren und die offene Checkliste stehen in
+[docs/professional-review.md](docs/professional-review.md).
 
 ---
 
@@ -119,7 +123,7 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
 * 2048-Punkt-FFT mit 256-Sample-Hop (5,33 ms Analyseintervall, 23 Hz
   Bin-Breite bei 48 kHz)
 * 4096-Punkt-Bestätigungs-FFT alle 2 Hops (~11 ms): verfeinert die Frequenz
-  (im Test 0,06 Hz Fehler bei 1237,4 Hz) und misst die Peak-Breite
+  (im Test 0,22 Hz Fehler bei 1237,4 Hz) und misst die Peak-Breite
 * lokaler Spektralboden als 1/3-Oktav-Mittelwert, damit auch im vollen Mix ein
   schmaler Peak auffällt
 * Peak-Picking mit parabolischer Interpolation
@@ -153,7 +157,7 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
   > 1. Liegt ein bestätigter, nicht-harmonischer Howl auch nach der Kerbe noch
   über dem Programmpegel, wird der Pegel kurzzeitig breitbandig um bis zu 6 dB
   abgesenkt (2 ms Attack, 150 ms Release). Das ist die einzige Maßnahme, die
-  einen Kreis auch dann garantiert stabilisiert, wenn alle 12 Kerben belegt sind
+  einen Kreis auch dann garantiert stabilisiert, wenn alle 24 Kerben belegt sind
   – und sie kann die Stimme nicht färben, weil sie nur bei einem erkannten Howl
   über dem Programmpegel greift
 * **adaptives Pegel-Gate**: statt fester −60 dB relativ zum Programmpegel
@@ -166,11 +170,16 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
 
 **Unterdrückung**
 
-* bis zu **12** dynamische Kerbfilter, gekoppelt stereo (links = rechts)
+* bis zu **24** Kerbfilter, gekoppelt stereo (links = rechts)
+* **fixe Filter (LOCK)**: ein eingerungenes Set wird eingefroren und bleibt
+  beim Speichern des Projekts erhalten; neue Rückkopplungen werden weiter
+  dynamisch bekämpft
 * RBJ-Peaking-Biquads; **automatischer Q** aus der gemessenen Peak-Breite
-  (10–30, der WIDTH-Regler ist dann die Obergrenze) oder fester Q. Die
+  (12–80, der WIDTH-Regler ist die Obergrenze) oder fester Q. Die
   Analysfenster-Breite wird vorher abgezogen, damit tiefe Resonanzen keine
-  breite Kerbe und damit keine Stimme mitnehmen
+  breite Kerbe und damit keine Stimme mitnehmen. Auto-Q startet bewusst
+  breiter und schmalert sich erst, wenn der Howl sitzt – eine zu schmale
+  Kerbe auf einem noch wandernden Howl würde ihn verfehlen
 * **adaptive Tiefe**: nur so tief wie nötig (Prominenz + 4 dB, begrenzt durch
   den Depth-Regler)
 * Tiefe bis −36 dB, Ein-/Ausblenden mit **5/80 ms**; die Filterkoeffizienten
@@ -268,7 +277,9 @@ lädt alles als Artifact hoch:
 Zusätzlich prüft der Lauf die Skripte (`bash -n`) und führt einen Smoke-Test der
 Trainings-Pipeline aus: 12 synthetische Patches mit Shape-, Wertebereichs- und
 Positiv-Label-Prüfung. Damit ist `training/synthesize.py` nicht nur syntaktisch
-abgesichert.
+abgesichert. Das VST3 wird zusätzlich mit **pluginval** (Stufe 5, ohne
+GUI-Tests) auf Lifecycle, Zustand, Parameter und Audio geprüft; ein Fehlschlag
+bricht den Lauf ab.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
 Nach dem Download aus GitHub die Quarantäne entfernen:
@@ -357,10 +368,12 @@ bleibt bewusst erhalten – das sind Nutzerdaten, keine Plugin-Dateien.
 | 0:08.6–0:10.1 | Pause |
 | 0:10.1–0:18.1 | **nachher**: identisches Material durch die Engine (HUNT, 18 dB Tiefe, Q 16) |
 
-Im letzten Abschnitt gemessen: **15,5 dB** bei 640 Hz, **16,8 dB** bei 1180 Hz,
-**16,3 dB** bei 1730 Hz. Die Engine setzt die Notches auf 639,5 / 1179,3 /
-1730,5 Hz (Auto-Q ≈ 32). Die ersten Sekunden des nassen Teils zeigen bewusst
-den Hunt-Vorgang, bis die Notches greifen.
+Im letzten Abschnitt gemessen: **12,6 dB** bei 640 Hz, **18,7 dB** bei 1180 Hz,
+**18,1 dB** bei 1730 Hz. Die Engine setzt die Notches auf 639,5 / 1180,1 /
+1729,8 Hz (Auto-Q 16 bei WIDTH 16) und zusätzlich einen auf 904,5 Hz. Die ersten
+Sekunden des nassen Teils zeigen bewusst den Hunt-Vorgang, bis die Notches
+greifen. Der zusätzliche 904,5-Hz-Notch ist als offener DSP-Prüfpunkt in
+[docs/professional-review.md](docs/professional-review.md) (G13) benannt.
 
 Neu rendern:
 
@@ -379,8 +392,10 @@ g++ -O2 -std=c++20 -I Source/dsp demo/render_demo.cpp \
 2. Modus **HUNT**, Depth ca. 18 dB, Q ca. 16, Attack 60 ms, Music Guard an.
 3. Monitore auf Show-Pegel, Gain langsam aufdrehen, bis es pfeift. Das Plugin
    setzt pro Frequenz einen Notch und hält ihn.
-4. Vor dem nächsten Song ggf. **CLEAR** – danach HUNT einfach stehen lassen.
-5. Für Aufnahmen/Studio: **DYNAMIC**, dann lösen sich Notches wieder, wenn die
+4. **LOCK** drücken, sobald das Set sitzt. Die Filter bleiben dann auch nach
+   einem Neustart des Projekts erhalten; neue Howls werden weiter erkannt.
+5. Vor dem nächsten Song ggf. **CLEAR** – danach HUNT einfach stehen lassen.
+6. Für Aufnahmen/Studio: **DYNAMIC**, dann lösen sich Notches wieder, wenn die
    Kopplung verschwindet.
 
 Das Plugin hat **0 Latenz** (kein Lookahead), ist also auch im Monitoring
@@ -392,15 +407,27 @@ einsetzbar.
 |---|---|---|---|
 | Mode | Off / Hunt / Dynamic | Hunt | Betriebsart |
 | Sensitivity | 3–24 dB | 9 dB | Wie weit muss ein Peak über dem lokalen Spektralboden liegen? |
-| Notches | 1–12 | 8 | Maximale Anzahl Kerbfilter |
+| Notches | 1–24 | 8 | Maximale Anzahl Kerbfilter |
 | Depth | 3–36 dB | 18 dB | Maximale Absenkung pro Notch (adaptiv: so tief wie nötig) |
-| Width (Q) | 2–48 | 16 | Höher = schmaler; bei Auto Q die Obergrenze |
+| Width (Q) | 2–80 | 16 | Höher = schmaler; bei Auto Q die Obergrenze |
 | Attack | 10–2000 ms | 60 ms | Wie lange muss ein Peak bestehen? (dominante, steigende Howls früher) |
 | Release | 0,1–20 s | 2,5 s | Nur im Dynamic-Modus |
 | Low / High | 30–800 Hz / 2–20 kHz | 40 Hz / 16 kHz | Analyse- und Filterbereich |
 | Music Guard | an/aus | an | Harmonischen-/Wachstums-/Pegelprüfung |
 | AI Assist | an/aus | an | ResonanceAI-Bandmaske als zusätzliche Evidenz |
-| Auto Q | an/aus | an | Q aus der gemessenen Peak-Breite (4096-FFT) |
+| Auto Q | an/aus | an | Q aus der gemessenen Peak-Breite (4096-FFT), begrenzt durch Width |
+
+**Fixe Filter:** Der LOCK-Schalter friert alle aktuell aktiven Filter ein. Ein
+fixer Filter wird nicht nachgestimmt, nicht vertieft, nicht freigegeben und
+nicht von einem neuen Howl verdrängt. Er bleibt im Host-Zustand erhalten, also
+auch nach dem Schließen und erneuten Öffnen des Projekts. Neue Rückkopplungen
+bekommen weiterhin dynamische Filter, solange das Notch-Budget reicht. Ein
+zweiter Druck auf LOCK gibt die Filter wieder frei; CLEAR löscht alle.
+
+**Filter von Hand:** Doppelklick ins Spektrum setzt einen festen Filter auf
+diese Frequenz (Tiefe und Q kommen aus den Reglern). Ziehen verschiebt ihn und
+ändert die Tiefe, das Mausrad ändert Q, Rechtsklick löscht ihn. Die gelbe
+Summenkurve zeigt, was alle Filter zusammen mit dem Signal machen.
 
 Bei Rückkopplung im Bass (z. B. Kontrabass, Bass-Amp) ggf. Low auf 60–80 Hz
 setzen, damit musikalische Grundtöne nicht als Feedback gelten.
@@ -481,18 +508,21 @@ Geprüft werden unter anderem:
 * Bandgrenzen: Howl bei 90 Hz und bei 15 kHz (Nachbarfenster am Array-Rand,
   früher ein Indexüberlauf) → 11,9 dB bzw. 17,9 dB Absenkung
 * Dynamic-Modus gibt den Notch frei, wenn die Kopplung weg ist
-* 4096er-Bestätigung: 1237,4 Hz auf **0,06 Hz** genau, Auto-Q im Bereich 10–30
-* Extremwerte (12 Notches, −36 dB, Q 48, 96 kHz) bleiben stabil und endlich
-* Rechenbudget: 8 s Stereo mit vier aktiven Notches in ~0,15 s = **> 30×
-  Echtzeit** auf einem Kern (vorher ~20 % mehr CPU für dieselbe Aufgabe)
+* 4096er-Bestätigung: 1237,4 Hz auf **0,22 Hz** genau, Auto-Q bis 80 (WIDTH 80)
+* Extremwerte (24 Notches, −36 dB, Q 80, 96 kHz) bleiben stabil und endlich
+* Rechenbudget: 8 s Stereo mit aktiven Notches in ~0,16 s = **> 45×
+  Echtzeit** auf einem Kern
 * 64 × 256-Patch: Revision, Wertebereich 0…1, Signalanteil
 * Masken-Vertrag: frische Maske wird übernommen, Modell und Konfidenz gemeldet
 * Built-in-Modell: Stille → niedrige, schmaler Peak → hohe Konfidenz
 * KI-Maske setzt eine gehaltene Resonanz, die der DSP allein verwirft
 * Built-in-Maske über den Worker-Pfad auf 12 s Musik → **keine** Fehlauslösung
+* manuelle Filter: setzen, verschieben, Q ändern, löschen, wiederherstellen
+* LOCK: zwei feste Filter bleiben stehen, wenn ein neuer Howl dazukommt
+* fester Zustand: nur gesperrte Filter werden gespeichert, dynamische nicht
 * Reset entfernt alle Notches
 
-Aktueller Stand: **54 Checks, 0 Fehler**.
+Aktueller Stand: **71 Checks, 0 Fehler**.
 
 ---
 
@@ -509,13 +539,19 @@ Signalfluss pro Block:
 Eingang ──┬─► 2048-FFT (nur lesen) ─► Kandidaten ─► Tracker ─► Notch-Ziele
           │        │                                     ▲
           │        └─► 64×256-Patch (seqlock) ─► AI-Worker ─► Bandmaske (SPSC)
-          └─► Kerbfilter (max. 12) ─► Residual-Trimm (≤ 6 dB) ─► Ausgang
+          └─► Kerbfilter (max. 24) ─► Residual-Trimm (≤ 6 dB) ─► Ausgang
 ```
 
 Der Audio-Thread alloziert nicht, wartet nie auf die KI und nimmt keine Locks:
 Der Patch wird über einen Seqlock veröffentlicht, die Maske kommt über eine
 lock-free Single-Producer/Single-Consumer-Queue zurück. Ist die Maske älter als
 500 ms, arbeitet die Engine unverändert rein DSP-basiert.
+
+Fixe Filter und der Host-Zustand: LOCK schreibt die aktuellen Filter in das
+`NOTCHES`-Kind des Plugin-Zustands. Nur gesperrte Filter werden gespeichert –
+ein dynamischer Notch ist per Definition vorübergehend und wird nach dem
+Laden neu erkannt. Beim Laden werden die Filter mit einer kurzen Einblendung
+aufgebaut, nicht hart gesetzt.
 
 Die Analyse läuft bewusst **vor** den Filtern auf dem echten Eingangssignal:
 Das Plugin „hört" die Kopplung also weiter, auch wenn der Notch sie schon

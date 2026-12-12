@@ -4,6 +4,33 @@
 
 using namespace defbui;
 
+namespace
+{
+    // Exact magnitude of one RBJ peaking notch at an arbitrary frequency. The
+    // display sums the filters in dB, which is exact for cascaded biquads.
+    float notchResponseDb (const defb::NotchInfo& notch, double sampleRate, double freq)
+    {
+        if (notch.q <= 0.0f || notch.freq <= 0.0f || std::abs (notch.gainDb) < 0.01f)
+            return 0.0f;
+
+        const auto c = defb::makePeaking (sampleRate, (double) notch.freq,
+                                          (double) notch.q, (double) notch.gainDb);
+        const double w  = 2.0 * defb::Fft::kPi * freq / sampleRate;
+        const double cw = std::cos (w);
+        const double sw = std::sin (w);
+        const double c2 = cw * cw - sw * sw;
+        const double s2 = 2.0 * sw * cw;
+
+        const double nr = c.b0 + c.b1 * cw + c.b2 * c2;
+        const double ni = -(c.b1 * sw + c.b2 * s2);
+        const double dr = 1.0 + c.a1 * cw + c.a2 * c2;
+        const double di = -(c.a1 * sw + c.a2 * s2);
+        const double mag2 = (nr * nr + ni * ni) / std::max (1.0e-12, dr * dr + di * di);
+
+        return (float) (10.0 * std::log10 (std::max (mag2, 1.0e-12)));
+    }
+}
+
 //==============================================================================
 DeFeedbackLookAndFeel::DeFeedbackLookAndFeel()
 {
@@ -99,7 +126,12 @@ void DeFeedbackLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton&
 SpectrumDisplay::SpectrumDisplay (DeFeedbackAudioProcessor& p) : processor (p)
 {
     smoothed.fill (-96.0f);
-    setInterceptsMouseClicks (false, false);
+    floorCurve.fill (-96.0f);
+    setInterceptsMouseClicks (true, true);
+    setMouseCursor (juce::MouseCursor::CrosshairCursor);
+    setTooltip ("Double-click: add a filter at this frequency. Drag a filter: move it / change depth. "
+                "Mouse wheel: change Q. Right-click: remove. LOCK keeps the current set with the session.");
+    syncNotches();
 }
 
 float SpectrumDisplay::xForFreq (float freq, juce::Rectangle<float> area)
@@ -114,13 +146,72 @@ float SpectrumDisplay::yForDb (float db, juce::Rectangle<float> area)
     return area.getBottom() - t * area.getHeight();
 }
 
+juce::Rectangle<float> SpectrumDisplay::plotArea() const
+{
+    return getLocalBounds().toFloat().reduced (16.0f, 14.0f).withTrimmedBottom (16.0f);
+}
+
+float SpectrumDisplay::freqForX (float x, juce::Rectangle<float> area) const
+{
+    const float t = juce::jlimit (0.0f, 1.0f, (x - area.getX()) / std::max (1.0f, area.getWidth()));
+    return 20.0f * std::pow (1000.0f, t);
+}
+
+int SpectrumDisplay::findNotchAt (juce::Point<float> position) const
+{
+    const auto plot = plotArea();
+
+    if (! plot.contains (position))
+        return -1;
+
+    int   best         = -1;
+    float bestDistance = 12.0f;
+
+    for (int i = 0; i < numNotches; ++i)
+    {
+        const float distance = std::abs (xForFreq (notches[i].freq, plot) - position.x);
+
+        if (distance < bestDistance)
+        {
+            bestDistance = distance;
+            best         = i;
+        }
+    }
+
+    return best;
+}
+
+void SpectrumDisplay::syncNotches()
+{
+    numNotches = processor.getEngine().getNotchInfo (notches, defb::Engine::kMaxNotches);
+
+    auto exists = [this] (uint32_t id)
+    {
+        for (int i = 0; i < numNotches; ++i)
+            if (notches[i].id == id)
+                return true;
+
+        return false;
+    };
+
+    if (selectedId != 0 && ! exists (selectedId))
+        selectedId = 0;
+
+    if (dragId != 0 && ! exists (dragId))
+        dragId = 0;
+}
+
 void SpectrumDisplay::refresh()
 {
     if (! processor.getEngine().isAnalyzing())
     {
         for (auto& value : smoothed)
-            value += (-100.0f - value) * 0.02f;
+            value += (-100.0f - value) * 0.08f;
 
+        for (auto& value : floorCurve)
+            value += (-100.0f - value) * 0.08f;
+
+        syncNotches();
         repaint();
         return;
     }
@@ -136,18 +227,143 @@ void SpectrumDisplay::refresh()
             const float target = std::isfinite (raw[(size_t) i])
                                    ? juce::jlimit (-100.0f, 6.0f, raw[(size_t) i])
                                    : -100.0f;
+            const float floorTarget = std::isfinite (floor[(size_t) i])
+                                        ? juce::jlimit (-100.0f, 6.0f, floor[(size_t) i])
+                                        : -100.0f;
 
             float& value = smoothed[(size_t) i];
+            float& floorValue = floorCurve[(size_t) i];
 
             if (! primed)
+            {
                 value = target;
+                floorValue = floorTarget;
+            }
             else
+            {
                 value += (target - value) * (target > value ? 0.55f : 0.16f);
+                floorValue += (floorTarget - floorValue) * (floorTarget > floorValue ? 0.50f : 0.12f);
+            }
         }
 
         primed = true;
     }
 
+    syncNotches();
+    repaint();
+}
+
+void SpectrumDisplay::mouseMove (const juce::MouseEvent& event)
+{
+    setMouseCursor (findNotchAt (event.position) >= 0
+                      ? juce::MouseCursor::PointingHandCursor
+                      : juce::MouseCursor::CrosshairCursor);
+}
+
+void SpectrumDisplay::mouseDown (const juce::MouseEvent& event)
+{
+    const int index = findNotchAt (event.position);
+
+    if (event.mods.isPopupMenu())
+    {
+        if (index >= 0)
+        {
+            processor.getEngine().removeNotch (notches[index].id);
+            selectedId = 0;
+            dragId     = 0;
+            syncNotches();
+            repaint();
+        }
+
+        return;
+    }
+
+    if (index >= 0)
+    {
+        selectedId     = notches[index].id;
+        dragId         = selectedId;
+        dragStartDepth = std::clamp (-notches[index].gainDb, 0.1f, 36.0f);
+        dragStartY     = event.position.y;
+    }
+    else
+    {
+        selectedId = 0;
+    }
+
+    repaint();
+}
+
+void SpectrumDisplay::mouseDrag (const juce::MouseEvent& event)
+{
+    if (dragId == 0)
+        return;
+
+    int index = -1;
+    for (int i = 0; i < numNotches; ++i)
+        if (notches[i].id == dragId)
+            index = i;
+
+    if (index < 0)
+        return;
+
+    const auto plot = plotArea();
+    const float freq = juce::jlimit (20.0f, 20000.0f, freqForX (event.position.x, plot));
+    const float depth = juce::jlimit (3.0f, 36.0f,
+                                      dragStartDepth + (dragStartY - event.position.y)
+                                                         / std::max (1.0f, plot.getHeight()) * 48.0f);
+
+    processor.getEngine().updateNotch (dragId, freq, notches[index].q, depth);
+
+    // draw the new position immediately; the engine snapshot follows within a block
+    notches[index].freq    = freq;
+    notches[index].gainDb  = -depth;
+    notches[index].pinned  = true;
+    notches[index].manual  = true;
+    repaint();
+}
+
+void SpectrumDisplay::mouseUp (const juce::MouseEvent&)
+{
+    dragId = 0;
+    syncNotches();
+    repaint();
+}
+
+void SpectrumDisplay::mouseDoubleClick (const juce::MouseEvent& event)
+{
+    if (event.mods.isPopupMenu() || findNotchAt (event.position) >= 0)
+        return;
+
+    const auto plot = plotArea();
+
+    if (! plot.contains (event.position))
+        return;
+
+    const auto& apvts = processor.getApvts();
+    const float width = apvts.getRawParameterValue ("width")->load();
+    const float depth = apvts.getRawParameterValue ("depth")->load();
+
+    processor.getEngine().addManualNotch (freqForX (event.position.x, plot), width, depth);
+    syncNotches();
+    repaint();
+}
+
+void SpectrumDisplay::mouseWheelMove (const juce::MouseEvent& event,
+                                      const juce::MouseWheelDetails& wheel)
+{
+    const int index = findNotchAt (event.position);
+
+    if (index < 0)
+        return;
+
+    const float factor = wheel.deltaY >= 0.0f ? 1.25f : 1.0f / 1.25f;
+    const float q      = juce::jlimit (2.0f, 80.0f, notches[index].q * factor);
+    const float depth  = juce::jlimit (3.0f, 36.0f, -notches[index].gainDb);
+
+    processor.getEngine().updateNotch (notches[index].id, notches[index].freq, q, depth);
+    notches[index].q = q;
+    notches[index].pinned = true;
+    notches[index].manual = true;
     repaint();
 }
 
@@ -190,11 +406,42 @@ void SpectrumDisplay::paint (juce::Graphics& g)
                     juce::Justification::centredLeft, false);
     }
 
+    const int steps = juce::jmax (2, (int) plot.getWidth());
+
+    // local spectral floor: the level a peak has to stand out of
+    juce::Path floorPath;
+    bool floorStarted = false;
+
+    for (int i = 0; i <= steps; ++i)
+    {
+        const float t = (float) i / (float) steps;
+        const float freq = 20.0f * std::pow (1000.0f, t);
+        const float bin = freq * (float) defb::Engine::kFftSize
+                            / juce::jmax (8000.0f, processor.getEngine().getDisplaySampleRate());
+        const int index = juce::jlimit (0, (int) floorCurve.size() - 1, (int) std::lround (bin));
+        const float x = plot.getX() + t * plot.getWidth();
+        const float y = yForDb (floorCurve[(size_t) index], plot);
+
+        if (! floorStarted)
+        {
+            floorPath.startNewSubPath (x, y);
+            floorStarted = true;
+        }
+        else
+        {
+            floorPath.lineTo (x, y);
+        }
+    }
+
+    if (floorStarted)
+    {
+        g.setColour (muted.withAlpha (0.38f));
+        g.strokePath (floorPath, juce::PathStrokeType (1.0f));
+    }
+
     // spectrum
     juce::Path curve;
     bool started = false;
-
-    const int steps = juce::jmax (2, (int) plot.getWidth());
 
     for (int i = 0; i <= steps; ++i)
     {
@@ -234,32 +481,113 @@ void SpectrumDisplay::paint (juce::Graphics& g)
         g.strokePath (curve, juce::PathStrokeType (1.3f));
     }
 
-    // active notches
-    defb::NotchInfo info[defb::Engine::kMaxNotches] {};
-    const int numNotches = processor.getEngine().getNotchInfo (info, defb::Engine::kMaxNotches);
+    // sum of all notch filters: what the plugin actually does to the signal
+    if (numNotches > 0)
+    {
+        const double sampleRate = juce::jmax (8000.0f, processor.getEngine().getDisplaySampleRate());
+        const int eqSteps = juce::jmax (2, (int) (plot.getWidth() * 0.5f));
+        juce::Path eq;
+        bool eqStarted = false;
 
-    g.setFont (font (9.0f, true));
+        for (int i = 0; i <= eqSteps; ++i)
+        {
+            const float t = (float) i / (float) eqSteps;
+            const float freq = 20.0f * std::pow (1000.0f, t);
+            float sumDb = 0.0f;
+
+            for (int n = 0; n < numNotches; ++n)
+                sumDb += notchResponseDb (notches[n], sampleRate, (double) freq);
+
+            const float x = plot.getX() + t * plot.getWidth();
+            const float y = yForDb (juce::jlimit (-48.0f, 6.0f, sumDb), plot);
+
+            if (! eqStarted)
+            {
+                eq.startNewSubPath (x, y);
+                eqStarted = true;
+            }
+            else
+            {
+                eq.lineTo (x, y);
+            }
+        }
+
+        if (eqStarted)
+        {
+            auto filled = eq;
+            filled.lineTo (plot.getRight(), plot.getY());
+            filled.lineTo (plot.getX(), plot.getY());
+            filled.closeSubPath();
+
+            g.setColour (warn.withAlpha (0.06f));
+            g.fillPath (filled);
+
+            g.setColour (warn.withAlpha (0.72f));
+            g.strokePath (eq, juce::PathStrokeType (1.2f));
+        }
+    }
+
+    // active notches
+    g.setFont (font (8.5f, true));
+
+    juce::Rectangle<float> usedLabels[defb::Engine::kMaxNotches];
+    int usedLabelCount = 0;
 
     for (int i = 0; i < numNotches; ++i)
     {
-        const float x = xForFreq (info[i].freq, plot);
+        const auto& notch = notches[i];
+        const float x = xForFreq (notch.freq, plot);
 
         if (x < plot.getX() - 4.0f || x > plot.getRight() + 4.0f)
             continue;
 
-        auto band = juce::Rectangle<float> (x - 9.0f, plot.getY(), 18.0f, plot.getHeight());
-        g.setColour (warn.withAlpha (0.10f));
-        g.fillRoundedRectangle (band, 3.0f);
+        const bool selected = notch.id == selectedId;
+        const float y = yForDb (juce::jlimit (-48.0f, 0.0f, notch.gainDb), plot);
 
-        g.setColour (warn.withAlpha (0.9f));
-        g.drawVerticalLine ((int) x, plot.getY(), plot.getBottom());
+        if (selected)
+        {
+            g.setColour (text.withAlpha (0.07f));
+            g.fillRoundedRectangle (juce::Rectangle<float> (x - 10.0f, plot.getY(), 20.0f, plot.getHeight()), 3.0f);
+        }
 
-        const juce::String label = info[i].freq >= 1000.0f
-                                     ? juce::String (info[i].freq / 1000.0f, 2) + "k"
-                                     : juce::String ((int) info[i].freq);
+        g.setColour ((selected ? text : warn).withAlpha (selected ? 0.95f : 0.65f));
+        g.drawVerticalLine ((int) x, plot.getY(), y);
 
-        g.drawText (label, juce::Rectangle<float> (x - 26.0f, plot.getY() + 4.0f, 52.0f, 12.0f),
-                    juce::Justification::centred, false);
+        const float handle = selected ? 9.0f : 6.0f;
+        g.fillEllipse (juce::Rectangle<float> (handle, handle).withCentre ({ x, y }));
+
+        if (notch.pinned)
+        {
+            g.setColour (accent.withAlpha (0.9f));
+            g.fillRect (x - 1.5f, plot.getY() + 1.0f, 3.0f, 5.0f);
+        }
+
+        juce::String label = notch.freq >= 1000.0f
+                               ? juce::String (notch.freq / 1000.0f, notch.freq >= 10000.0f ? 1 : 2) + "k"
+                               : juce::String ((int) std::lround (notch.freq));
+
+        if (selected)
+            label << "  " << juce::String (notch.gainDb, 1) << " dB  Q"
+                  << juce::String (notch.q, 0);
+
+        const float labelWidth = selected ? 122.0f : 52.0f;
+        const float centreX = juce::jlimit (plot.getX() + labelWidth * 0.5f,
+                                            plot.getRight() - labelWidth * 0.5f, x);
+        const auto labelArea = juce::Rectangle<float> (centreX - labelWidth * 0.5f,
+                                                      plot.getY() + 6.0f, labelWidth, 12.0f);
+
+        bool collides = false;
+        for (int k = 0; k < usedLabelCount; ++k)
+            collides = collides || labelArea.intersects (usedLabels[k]);
+
+        if (selected || ! collides)
+        {
+            g.setColour (selected ? text : muted.withAlpha (0.92f));
+            g.drawText (label, labelArea, juce::Justification::centred, false);
+
+            if (usedLabelCount < defb::Engine::kMaxNotches)
+                usedLabels[usedLabelCount++] = labelArea;
+        }
     }
 
     // state caption
@@ -275,7 +603,8 @@ void SpectrumDisplay::paint (juce::Graphics& g)
     {
         g.setFont (font (10.0f, true));
         g.setColour (muted.withAlpha (0.55f));
-        g.drawText ("LISTENING", plot, juce::Justification::centred, false);
+        g.drawText ("LISTENING  ·  DOUBLE-CLICK ADDS A FILTER", plot,
+                    juce::Justification::centred, false);
     }
 }
 
@@ -301,9 +630,16 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
 
     const juce::StringArray names { "OFF", "HUNT", "DYNAMIC" };
 
+    const juce::StringArray modeTips {
+        "Bypass: no analysis, bit-exact output.",
+        "Hunt: detect and hold filters. The stage / soundcheck mode.",
+        "Dynamic: release a filter when its feedback has stopped. Studio mode."
+    };
+
     for (int i = 0; i < 3; ++i)
     {
         modeButtons[i].setButtonText (names[i]);
+        modeButtons[i].setTooltip (modeTips[i]);
         modeButtons[i].setClickingTogglesState (false);
         modeButtons[i].onClick = [this, i]
         {
@@ -316,20 +652,33 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
     }
 
     guardButton.setClickingTogglesState (true);
+    guardButton.setTooltip ("Reject musical tones with the harmonic and growth checks.");
     addAndMakeVisible (guardButton);
     guardAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         processor.getApvts(), "musicGuard", guardButton);
 
     aiButton.setClickingTogglesState (true);
+    aiButton.setTooltip ("Use the ResonanceAI band mask as additional evidence.");
     addAndMakeVisible (aiButton);
     aiAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         processor.getApvts(), "aiAssist", aiButton);
 
     autoQButton.setClickingTogglesState (true);
+    autoQButton.setTooltip ("Derive the notch width from the measured peak. WIDTH is the upper bound.");
     addAndMakeVisible (autoQButton);
     autoQAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         processor.getApvts(), "autoQ", autoQButton);
 
+    lockButton.setClickingTogglesState (true);
+    lockButton.setTooltip ("Freeze the current filters with the session. New feedback is still suppressed dynamically.");
+    lockButton.onClick = [this]
+    {
+        processor.setNotchesLocked (lockButton.getToggleState());
+        spectrum.repaint();
+    };
+    addAndMakeVisible (lockButton);
+
+    clearButton.setTooltip ("Release every filter with a short fade.");
     clearButton.onClick = [this] { processor.clearNotches(); spectrum.repaint(); };
     addAndMakeVisible (clearButton);
 
@@ -344,6 +693,7 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
         constrainer->setFixedAspectRatio (840.0 / 580.0);
 
     setSize (840, 580);
+    updateLockButton();
     startTimerHz (30);
 }
 
@@ -462,17 +812,24 @@ void DeFeedbackAudioProcessorEditor::resized()
                                                     72.0f * u, 26.0f * u).toNearestInt());
 
     const float clearW = 64.0f * u;
-    clearButton.setBounds (juce::Rectangle<float> (w - 24.0f * u - clearW, bottomTop + 12.0f * u,
+    const float lockW  = 64.0f * u;
+    const float gap    = 6.0f * u;
+    const float clearX = w - 24.0f * u - clearW;
+    const float lockX  = clearX - gap - lockW;
+
+    lockButton.setBounds (juce::Rectangle<float> (lockX, bottomTop + 12.0f * u,
+                                                  lockW, 26.0f * u).toNearestInt());
+
+    clearButton.setBounds (juce::Rectangle<float> (clearX, bottomTop + 12.0f * u,
                                                    clearW, 26.0f * u).toNearestInt());
 
     statusLabel.setBounds (juce::Rectangle<float> (432.0f * u, bottomTop + 12.0f * u,
-                                                   w - 432.0f * u - 24.0f * u - clearW - 12.0f * u,
+                                                   lockX - 12.0f * u - 432.0f * u,
                                                    26.0f * u).toNearestInt());
 
     // mode buttons (header, right)
     const float bw = 76.0f * u;
     const float bh = 27.0f * u;
-    const float gap = 6.0f * u;
     const float startX = w - 24.0f * u - (bw * 3.0f + gap * 2.0f);
 
     for (int i = 0; i < 3; ++i)
@@ -484,7 +841,32 @@ void DeFeedbackAudioProcessorEditor::timerCallback()
 {
     updateModeButtons();
     updateStatus();
+    updateLockButton();
     spectrum.refresh();
+}
+
+void DeFeedbackAudioProcessorEditor::updateLockButton()
+{
+    defb::NotchInfo info[defb::Engine::kMaxNotches] {};
+    const int count = processor.getEngine().getNotchInfo (info, defb::Engine::kMaxNotches);
+    int pinned = 0;
+
+    for (int i = 0; i < count; ++i)
+        if (info[i].pinned)
+            ++pinned;
+
+    const bool allFixed = count > 0 && pinned == count;
+    const bool enabled  = count > 0;
+    const juce::String text = allFixed ? "LOCKED" : "LOCK";
+
+    if (lockButton.isEnabled() != enabled)
+        lockButton.setEnabled (enabled);
+
+    if (lockButton.getButtonText() != text)
+        lockButton.setButtonText (text);
+
+    if (lockButton.getToggleState() != allFixed)
+        lockButton.setToggleState (allFixed, juce::dontSendNotification);
 }
 
 void DeFeedbackAudioProcessorEditor::updateModeButtons()
@@ -510,15 +892,21 @@ void DeFeedbackAudioProcessorEditor::updateStatus()
         defb::NotchInfo info[defb::Engine::kMaxNotches] {};
         const int count = processor.getEngine().getNotchInfo (info, defb::Engine::kMaxNotches);
 
+        int pinned = 0;
+        for (int i = 0; i < count; ++i)
+            if (info[i].pinned)
+                ++pinned;
+
         if (count == 0)
         {
-            text = mode == 2 ? "LISTENING  ·  DYNAMIC" : "LISTENING  ·  NO FEEDBACK";
+            text = mode == 2 ? "LISTENING  ·  DYNAMIC  ·  DBL-CLICK ADDS"
+                             : "LISTENING  ·  DBL-CLICK ADDS A FILTER";
         }
         else
         {
             text << count << (count == 1 ? " NOTCH  ·  " : " NOTCHES  ·  ");
 
-            for (int i = 0; i < count && i < 5; ++i)
+            for (int i = 0; i < count && i < 4; ++i)
             {
                 if (i > 0)
                     text << "  ";
@@ -528,6 +916,9 @@ void DeFeedbackAudioProcessorEditor::updateStatus()
             }
 
             text << " Hz";
+
+            if (pinned > 0)
+                text << "  ·  " << pinned << " FIXED";
         }
     }
 

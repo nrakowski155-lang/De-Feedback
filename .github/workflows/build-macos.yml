@@ -107,6 +107,17 @@ jobs:
           codesign --force --deep --sign - build/DeFeedback_artefacts/Release/VST3/De-Feedback.vst3
           codesign --verify --deep --strict --verbose=2 build/DeFeedback_artefacts/Release/AU/De-Feedback.component
 
+      # VST3 is the format every host on macOS and Windows can load. pluginval
+      # exercises lifecycle, state, parameters and audio at a strictness level
+      # that catches host-compatibility problems auval cannot see. AU remains a
+      # separate diagnostic because the headless runner has no audio session.
+      - name: Validate VST3 with pluginval
+        uses: Tracktion/pluginval/validate@v2
+        with:
+          plugins: build/DeFeedback_artefacts/Release/VST3/De-Feedback.vst3
+          strictness-level: 5
+          args: --skip-gui-tests
+
       - name: Install with the installer script
         run: |
           ./scripts/install-macos.sh --system --from build/DeFeedback_artefacts/Release --skip-auval

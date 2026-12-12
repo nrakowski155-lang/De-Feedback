@@ -10,7 +10,7 @@ diesem Workspace reproduzierbar waren.
 | Bereich | Status |
 |---|---|
 | AU/VST3-Plugin (JUCE 8.0.9, C++20, Logic) | implementiert, macOS-Build in CI |
-| DSP-Engine (Dual-FFT, 12 Notches, Auto-Q, adaptive Tiefe) | implementiert, **37 Checks grün** |
+| DSP-Engine (Dual-FFT, 24 Notches, Auto-Q, adaptive Tiefe) | implementiert, **71 Checks grün** |
 | AI-Vertrag (64 × 256 Patch, Bandmaske, Lock-free-Queue) | implementiert, **getestet** |
 | Built-in-Maskenmodell (Fallback ohne Core ML) | implementiert, **getestet** |
 | Core-ML-Bridge (FP16, CPU/NE/All, Warm-up, Fallback) | implementiert, **nicht kompiliert** (macOS-only) |
@@ -32,7 +32,7 @@ Eingang ─┬─► 2048-FFT, Hop 256 ─► Spektralboden ─► Peaks ─► 
          │                                  └─► Bandmaske (SPSC-Queue)
          │                                                  │
          │                                                  ▼
-         └─► Kandidaten ─► Tracker ─► Notch-Ziele (max. 12) ─► Kerbfilter ─► Ausgang
+         └─► Kandidaten ─► Tracker ─► Notch-Ziele (max. 24) ─► Kerbfilter ─► Ausgang
 ```
 
 Der Audio-Thread:
@@ -48,8 +48,8 @@ Der Audio-Thread:
 |---|---|---|
 | 2048-FFT, Hop 256 | `Engine::kFftSize/kHop` | Tests, Patch-Contract |
 | 4096-FFT zur Bestätigung | `Engine::refineTracks`, alle 16 Hops | 1237,4 Hz → 0,3 Hz Fehler |
-| 12 dynamische Notches | `Engine::kMaxNotches = 12` | Budget-Test, Extremtest |
-| Automatischer Q | −6-dB-Breite der 4096-FFT → Q 6…32 | Test: Q = 32 bei reinem Ton |
+| 24 Notches, davon fixe Filter per LOCK | `Engine::kMaxNotches = 24` | Budget-Test, Extremtest, Lock-Test |
+| Automatischer Q | −6-dB-Breite der 4096-FFT → Q 12…80, durch WIDTH begrenzt | Test: Q = 80 bei WIDTH 80 |
 | Adaptive Absenkung | 80–100 % der Depth, abhängig von Prominenz | Demo: 15,5–16,8 dB bei Depth 18 |
 | Attack/Release, Auto-Release | Tracker + `releaseMs` im Dynamic-Modus | Dynamic-Test |
 | Music Guard | Harmonischen-/Wachstums-/Pegeltest | 12 s Programm ohne Fehlauslösung |
@@ -75,11 +75,11 @@ Der Audio-Thread:
 
 | Messung | Wert |
 |---|---|
-| DSP-Tests | 37 Checks, 0 Fehler |
-| Frequenzgenauigkeit (4096-FFT) | 0,30 Hz bei 1237,4 Hz |
-| Demo-Absenkung (Depth 18, Auto-Q) | 15,5 / 16,8 / 16,3 dB bei 640 / 1180 / 1730 Hz |
-| Demo-Notch-Frequenzen | 639,50 / 1179,34 / 1730,51 Hz |
-| Notch-Q (reiner Howl) | 31,9–32,0 |
+| DSP-Tests | 71 Checks, 0 Fehler |
+| Frequenzgenauigkeit (4096-FFT) | 0,22 Hz bei 1237,4 Hz, Q 80 |
+| Demo-Absenkung (Depth 18, Auto-Q, WIDTH 16) | 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz |
+| Demo-Notch-Frequenzen | 639,54 / 1180,13 / 1729,75 Hz (dazu eine Resonanz bei 904,51 Hz) |
+| Notch-Q (reiner Howl) | 16,0 bei WIDTH 16; bis 80 bei WIDTH 80 |
 | Patch | 64 × 256 float32 = 64 KB, Revision alle ~85 ms |
 | Modellparameter | 1 210 513 (Formel/Konstruktion, `training/model.py`) |
 | Datengenerator | 60 Patches in < 3 s, 24 positive, Werte 0…1 |
