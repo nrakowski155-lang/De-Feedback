@@ -57,7 +57,7 @@ Vorhanden und gut:
 * 0 Latenz, bit-exakter Bypass, keine Allokation im Audio-Thread
 * asynchrone ResonanceAI-Maske mit rein additiver Evidenz
 * Installer, Deinstaller, Bootstrap mit Prüfsummen, Universal-Build
-* 121 DSP-Checks inklusive geschlossenem Kreis, negativem Musik-Korpus und +15 dB Loop-Gain
+* 136 Checks inklusive geschlossenem Kreis, negativem Musik-Korpus, +15 dB Loop-Gain und Modell-Ablation
 
 Die größten Abweichungen zum Profi-Standard:
 
@@ -73,13 +73,15 @@ Die größten Abweichungen zum Profi-Standard:
 | G8 | Keine Metering-/Diagnosewerte | dbx Input + Filter-Metering | Pegel und Eingrifftiefe sind nicht ablesbar |
 | G9 | Kein pluginval/VST3-Validator in CI | Plugin-Standard | Host-Kompatibilität wird nur über auval geprüft (seit Welle 1: pluginval, Stufe 5) |
 | G10 | Keine Werkspresets | Standard | Kein schneller Start für Sprache, Monitor, Studio |
-| G11 | Keine Trainings-/Modellvalidierung | — | Die KI-Stufe hat noch kein echtes Modell und keine Messlatte |
+| G11 | Keine Trainings-/Modellvalidierung | ✅ teilweise behoben | ResonanceNet-S ist trainiert, eingebettet und auf 400 synthetischen Hold-out-Patches validiert (Band-F1 0,865). Echte Raumaufnahmen fehlen weiterhin. |
 | G12 | Keine Signatur/Notarisierung | kommerzieller Standard | Gatekeeper-Warnung beim ersten Start |
 | G13 | Eine musikalische Resonanz kann als Feedback bestätigt werden | ✅ behoben | Reproduziert (967,75 Hz im Demo-Bett) und behoben: Frequenz-Stabilitätstor (`longSteady`, `stationary`), relative Wachstumsbewertung, Isolation, Mindesthistorie, Warm-up. Regressionstest bei drei Pegeln: 0 Notches. |
 
 Mit Welle 1 geschlossen: **G1–G5, G7, G9, G10** und das Datenrennen bei
-CLEAR. Offen bleiben **G6** (dual-mono), **G8** (Metering), **G11**
-(trainiertes Modell), **G12** (Notarisierung) und **G13** (Musik-Resonanz).
+CLEAR. **G11** ist für synthetische Daten geschlossen (trainiertes,
+eingebettetes Modell mit Messlatte); die reale Validierung bleibt offen.
+**G13** ist behoben. Offen bleiben **G6** (dual-mono), **G8** (Metering),
+**G12** (Notarisierung) und die reale Modellvalidierung.
 
 Zusätzlich fachlich:
 
@@ -141,7 +143,7 @@ P2 = Ausbau/Nische.
 | A34 | Lookahead | ⏭ | ❌ | Widerspricht 0 Latenz |
 | A35 | KI-Maske nur als zusätzliche Evidenz | P0 | ✅ | kein Veto |
 | A36 | KI-Fallback ohne Modell | P0 | ✅ | Built-in-Scorer |
-| A37 | KI-Modell trainiert und validiert | P1 | ❌ | Braucht echte Raumaufnahmen |
+| A37 | KI-Modell trainiert und validiert | P1 | 🟡 | trainiert/validiert auf synthetischen Daten; echte Raumaufnahmen offen |
 | A38 | KI-Modellversion im Zustand | P2 | 🟡 | Nur Modellkennung, keine Version |
 | A39 | Mehr als 2 Kanäle | ⏭ | ❌ | Insert-Effekt, nicht benötigt |
 | A40 | Eingangslimiter | ⏭ | ❌ | Nicht Aufgabe eines Suppressors |
@@ -270,8 +272,9 @@ Nicht in Welle 1, mit Begründung:
   Eine Tabelle wäre auf 840×580 px nur ein weiteres Bedienelement ohne Platz.
 * **Notarisierung:** braucht ein Apple-Developer-Zertifikat, das hier nicht
   vorliegt.
-* **Trainiertes KI-Modell:** braucht echte Aufnahmen und Messläufe. Ein
-  unvalidiertes Modell wäre schlechter als der jetzige DSP-Pfad.
+* **Reale Modellvalidierung:** Das eingebettete Netz ist auf synthetischen
+  Daten trainiert. Für eine kommerzielle Freigabe fehlen echte Loops,
+  Gesangs- und Raummessungen; bis dahin bleibt die KI zusätzliche Evidenz.
 * **Frequenzverschiebung:** verändert die Tonhöhe und ist für Gesang falsch.
 * **Lookahead:** würde die 0-Latenz-Eigenschaft zerstören.
 
@@ -318,7 +321,8 @@ und Zustand, danach die sichtbaren Funktionen, danach CI-Härtung.
 * [ ] Filterliste mit Einzelbearbeitung
 * [ ] A/B und Undo
 * [ ] Notarisierung
-* [ ] trainiertes ResonanceAI-Modell mit Messlatte
+* [x] trainiertes ResonanceAI-Modell mit Messlatte (synthetisch)
+* [ ] Fine-Tuning und Validierung auf echten Raum-/Gesangsaufnahmen
 * [ ] Support-Log-Export
 
 ### Bewusst nicht geplant
@@ -347,7 +351,7 @@ Die genauen Ergebnisse stehen am Ende von `README.md` und im CI-Lauf.
 
 ### Ergebnis Welle 1 (2026-12-12)
 
-* DSP-Tests: **121 Checks, 0 Fehler** (vorher 54).
+* DSP- und Modelltests: **136 Checks, 0 Fehler** (vorher 54).
 * 24 Filter, Auto-Q 8–80 mit WIDTH als Obergrenze.
 * LOCK, manuelle Filter, Projektzustand und Werkspresets sind umgesetzt.
 * Demo neu gerendert: 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz.

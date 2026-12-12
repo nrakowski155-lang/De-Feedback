@@ -38,9 +38,13 @@ public:
     virtual bool infer (const float* patch, float* bandMask, float& clipProbability) noexcept = 0;
 };
 
-// Band-wise narrowness/growth baseline. Always available, used as the fallback
-// when no trained Core ML model is installed.
+// Band-wise narrowness/growth baseline. Always available, used as the last
+// fallback when no trained model is available at all.
 std::unique_ptr<MaskModel> createBuiltinMaskModel();
+
+// ResonanceNet-S: the compact trained CNN+GRU, embedded as float32 weights in
+// Source/ai/NeuralWeights.h. Always available, runs on the worker thread.
+std::unique_ptr<MaskModel> createNeuralMaskModel();
 
 // Returns nullptr when the platform has no Core ML support or the bridge is
 // compiled out. The returned model still has to be loaded (loadFromPath).

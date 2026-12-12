@@ -7,6 +7,7 @@ Host / Standalone
    │
    ├── PluginProcessor  (JUCE, Parameter, Zustand, Snapshot-Anzeige)
    │        │  setParameters (struct, POD)      getSnapshot (lockfrei)
+   │        │  64×256-Patch (Seqlock) ─► AI-Worker ─► Maske (SPSC)
    │        ▼                                   ▲
    └── defb::Engine (kein JUCE, reine C++20-DSP)
             ├── Analyse: 2048-FFT, 10,7 ms Hop, dual (L/R getrennt)
@@ -15,6 +16,12 @@ Host / Standalone
             ├── Entscheidung: Music Guard, Prädiktion, Onset, KI-Evidenz
             ├── Filter: 24 Biquads, geglättete Koeffizienten, Auto-Q/Tiefe
             └── Schutz: breitbandige Restabsenkung, NaN/Inf-Bereinigung
+
+AI-Worker (eigener Thread, nie im Audio-Callback)
+   ├── ResonanceNet-S: Conv1d 2→16→16, GRU 32, zwei Köpfe
+   │     Gewichte: Source/ai/NeuralWeights.h (constexpr, 104 609 float32)
+   ├── optional: Core ML (großes CNN+GRU, 1,21 Mio.)
+   └── Fallback: Built-in-Heuristik (Schmalbandigkeit + Wachstum)
 ```
 
 ## Datenfluss im Audio-Callback
@@ -27,6 +34,8 @@ Host / Standalone
 6. Entscheidung je Spur (keine Allokation, keine Sperre).
 7. Filter anwenden (Koeffizienten geglättet, Zustand je Kanal).
 8. Snapshot veröffentlichen (Revision, lockfrei lesbar).
+9. Parallel: Patch veröffentlichen, Netz im Worker rechnen, Maske
+   zurückgeben; die Engine liest sie im nächsten Analyseframe.
 
 ## Betriebsmodi
 

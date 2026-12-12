@@ -10,12 +10,13 @@ diesem Workspace reproduzierbar waren.
 | Bereich | Status |
 |---|---|
 | AU/VST3-Plugin (JUCE 8.0.9, C++20, Logic) | implementiert, macOS-Build in CI |
-| DSP-Engine (Dual-FFT, 24 Notches, Auto-Q, adaptive Tiefe) | implementiert, **121 Checks grün** |
+| DSP-Engine (Dual-FFT, 24 Notches, Auto-Q, adaptive Tiefe) | implementiert, **136 Checks grün** |
 | AI-Vertrag (64 × 256 Patch, Bandmaske, Lock-free-Queue) | implementiert, **getestet** |
 | Built-in-Maskenmodell (Fallback ohne Core ML) | implementiert, **getestet** |
 | Core-ML-Bridge (FP16, CPU/NE/All, Warm-up, Fallback) | implementiert, **nicht kompiliert** (macOS-only) |
-| Trainings-Pipeline (PyTorch → Core ML) | implementiert, Datengenerator **ausgeführt**, Training nicht |
-| Trainiertes Modell | **nicht vorhanden** |
+| Trainings-Pipeline (PyTorch → Core ML) | implementiert; großer Pfad nicht ausgeführt |
+| ResonanceNet-S (eingebettet) | **trainiert, integriert, geprüft** |
+| Großes CNN+GRU (Core ML, 1,21 Mio.) | Pipeline vorhanden, **nicht trainiert** |
 | M3-Benchmark (p95, Speicher, CPU, Dropouts) | **nicht gemessen** |
 | Logic-Ladevorgang / GUI | **nicht geprüft** (kein macOS/Display hier) |
 
@@ -75,18 +76,26 @@ Der Audio-Thread:
 
 | Messung | Wert |
 |---|---|
-| DSP-Tests | 121 Checks, 0 Fehler |
+| DSP- und Modelltests | 136 Checks, 0 Fehler |
+| ResonanceNet-S Parameter | 104 609 (float32, ca. 0,42 MB) |
+| Inferenz (2 vCPU, `-O2`) | 8,30 ms/Patch |
+| C++ vs. PyTorch | max. Abweichung 1,79e-7 |
+| Hold-out 400 Patches | Band-F1 0,865, Clip-FPR 0,021 |
+| Ablation (32 Engine-Patches) | Netz F1 1,00/FPR 0,00, Heuristik F1 0,67/FPR 1,00 |
 | Frequenzgenauigkeit (4096-FFT) | 0,22 Hz bei 1237,4 Hz, Q 80 |
 | Demo-Absenkung (Depth 18, Auto-Q, WIDTH 16) | 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz |
 | Demo-Notch-Frequenzen | 639,54 / 1180,13 / 1729,75 Hz (dazu eine Resonanz bei 904,51 Hz) |
 | Notch-Q (reiner Howl) | 16,0 bei WIDTH 16; bis 80 bei WIDTH 80 |
 | Patch | 64 × 256 float32 = 64 KB, Revision alle ~85 ms |
-| Modellparameter | 1 210 513 (Formel/Konstruktion, `training/model.py`) |
-| Datengenerator | 60 Patches in < 3 s, 24 positive, Werte 0…1 |
+| Modellparameter (großer Core-ML-Pfad) | 1 210 513 (Konstruktion, `training/model.py`) |
+| Trainingsdaten | 1500/250/400 Patches, Erzeugung 400,8 s, Werte 0…1 |
+| Training | 34 Epochen, 86,7 s, bestes Val-Loss 0,1038 |
 
-Nicht gemessen: Core-ML-Inferenz, Speicherbedarf, CPU-Last, Audio-Dropouts,
-Latenz in Logic, Klangurteil. Diese Werte gehören nach einem Lauf auf dem
-Ziel-M3 in diese Tabelle – mit macOS- und Xcode-Version.
+Nicht gemessen: Core-ML-Inferenz des großen Modells, Speicherbedarf,
+Audio-Dropouts, Latenz in Logic und Klangurteil. Das eingebettete
+ResonanceNet-S ist mit 8,30 ms/Patch auf 2 vCPUs gemessen; der M3-Wert fehlt.
+Diese Werte gehören nach einem Lauf auf dem Ziel-Mac in die Tabelle – mit
+macOS- und Xcode-Version.
 
 ## 5. Bewusste Sicherheitsentscheidungen
 
@@ -98,14 +107,17 @@ Ziel-M3 in diese Tabelle – mit macOS- und Xcode-Version.
    Host-Stopp, Thread-Stall oder fehlendem Modell läuft alles wie vorher.
 3. **Keine Allokation im Callback.** Patch und Maske sind feste Puffer; die
    Queue verwirft im Vollfall die neueste Nachricht statt zu warten.
-4. **Modellwahl zur Laufzeit.** Fehlt `ResonanceFeedback.mlmodelc`, wird die
-   Built-in-Heuristik verwendet; die Statuszeile zeigt das offen an.
+4. **Modellwahl zur Laufzeit.** Fehlt `ResonanceFeedback.mlmodelc`, läuft das
+   eingebettete ResonanceNet-S; nur wenn auch das fehlt, greift die
+   Built-in-Heuristik. Die Statuszeile zeigt `NEURAL`, `CORE ML` oder `BUILTIN`.
 
 ## 6. Offene Punkte
 
-1. Modell auf echten Loops (Sprache, Gesang, Chor, Instrumente, Becken)
-   trainieren und gegen den DSP-Baseline vergleichen.
-2. `benchmark_coreml.py` auf dem M3 ausführen und p50/p95 dokumentieren.
+1. ResonanceNet-S auf echten Loops (Sprache, Gesang, Chor, Instrumente,
+   Becken) fine-tunen und gegen den DSP-Baseline vergleichen. Der aktuelle
+   Hold-out ist synthetisch.
+2. Das große Core-ML-Modell trainieren; `benchmark_coreml.py` auf dem M3
+   ausführen und p50/p95 dokumentieren.
 3. AU in Logic laden, `auval` laufen lassen, Latenz und Dropouts messen.
 4. GUI auf macOS rendern und visuell prüfen.
 5. Optional: Modell im Bundle mitliefern (Resources) und signieren.
@@ -114,9 +126,9 @@ Ziel-M3 in diese Tabelle – mit macOS- und Xcode-Version.
 
 ```bash
 # DSP + AI-Vertrag
-g++ -O2 -std=c++20 -I Source/dsp -I Source/ai \
+g++ -O2 -std=c++20 -I Source/dsp -I Source/ai -I tests \
     tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/ai/MaskModel.cpp \
-    -o /tmp/defb_tests && /tmp/defb_tests
+    Source/ai/NeuralMaskModel.cpp -o /tmp/defb_tests && /tmp/defb_tests
 
 # Demo neu rendern
 g++ -O2 -std=c++20 -I Source/dsp demo/render_demo.cpp \

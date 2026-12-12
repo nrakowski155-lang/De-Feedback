@@ -6,9 +6,9 @@ Ausgeführt am 2026-12-12 in der Linux-VM.
 
 ```
 g++ -O2 -std=c++20 -Wall -Wextra -Wpedantic \
-    -I Source/dsp -I Source/ai \
+    -I Source/dsp -I Source/ai -I tests \
     tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/ai/MaskModel.cpp \
-    -o /tmp/defb_tests && /tmp/defb_tests
+    Source/ai/NeuralMaskModel.cpp -o /tmp/defb_tests && /tmp/defb_tests
 ```
 
 Zusätzlich: `-fsyntax-only` für `Source/PluginProcessor.cpp` und
@@ -19,7 +19,9 @@ Zusätzlich: `-fsyntax-only` für `Source/PluginProcessor.cpp` und
 
 | Bereich | Checks | Ergebnis |
 | --- | --- | --- |
-| Gesamt | 121 | **0 Fehler** |
+| Gesamt | 136 | **0 Fehler** |
+| ResonanceNet-S | 6 | C++-Inferenz = PyTorch (1,8e-7), 8,30 ms/Patch, Hold-out-Referenz |
+| Ablation | 3 | Netz F1 1,00 / FPR 0,00, Heuristik F1 0,67 / FPR 1,00 (32 Engine-Patches) |
 
 Enthalten sind unter anderem:
 
@@ -34,12 +36,20 @@ Enthalten sind unter anderem:
 * Filter: Antworttest im Manual-Modus, Auto-Q, Tiefe, Löschen, Sperren,
   Kopplung an das Spektrum.
 * KI: Vertragstest, Maskenpfad, identische Frequenzwahl mit und ohne Maske.
+* Neuronales Modell: drei Hold-out-Patches gegen die PyTorch-Ausgabe,
+  Bandmaske und Clip-Kopf, Inferenzbudget, neuer Worker-Pfad ohne
+  Fehlauslösung auf 8 s Musik.
+* Ablation auf 32 echten Engine-Patches: 16 wachsende Resonanzen, 8 Musik,
+  8 gehaltene harmonische Töne. Das Netz trennt sie (F1 1,00), die Heuristik
+  markiert jede gehaltene Harmonische (FPR 1,00).
 
 ## Nicht ausgeführt (Blocker)
 
 * pluginval (Stufe 5 in der CI, Stufe 8/10 angestrebt) — braucht macOS/Xcode.
 * AU-Val, VST3-Validator, GUI-Renderingtest, Accessibility-Test — macOS.
 * Sanitizer-Läufe (ASan/UBSan/TSan) — nicht in dieser CI-Stufe.
-* Realer Hörtest und Raumaufnahmen — keine Hardware in der VM.
+* Realer Hörtest, echte Raum-/Gesangsaufnahmen und ein Hold-out auf echten
+  Bühnen — keine lizenzierten Aufnahmen und keine Hardware in der VM.
+* M3-Inferenz p95 — nur 2 vCPUs hier; gemessen sind 8,30 ms/Patch.
 
 Diese Punkte sind in `docs/RELEASE_READINESS.md` als Blocker geführt.

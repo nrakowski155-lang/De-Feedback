@@ -931,7 +931,9 @@ void DeFeedbackAudioProcessorEditor::updateStatus()
     {
         const auto ai = processor.getAiRuntimeInfo();
 
-        text << "  ·  " << (ai.modelKind == defb::ai::kModelCoreMl ? "CORE ML" : "BUILTIN");
+        text << "  ·  " << (ai.modelKind == defb::ai::kModelCoreMl ? "CORE ML"
+                             : ai.modelKind == defb::ai::kModelNeural ? "NEURAL"
+                                                                      : "BUILTIN");
 
         if (ai.maskFresh)
             text << " " << (int) std::lround (ai.confidence * 100.0f) << "%";

@@ -1,6 +1,8 @@
 // Offline verification of the De-Feedback / ResonanceAI DSP core.
 // Build:  see CMake target defb_dsp_tests, or compile tests/dsp_test.cpp together
-//         with Source/dsp/DeFeedbackEngine.cpp and Source/ai/MaskModel.cpp (C++20).
+//         with Source/dsp/DeFeedbackEngine.cpp, Source/ai/MaskModel.cpp and
+//         Source/ai/NeuralMaskModel.cpp (C++20, -I tests for the reference
+//         vectors exported by training/train_neural.py).
 // Run:    /tmp/defb_tests
 
 #include <algorithm>
@@ -16,6 +18,9 @@
 
 #include "DeFeedbackEngine.h"
 #include "MaskModel.h"
+#include "NeuralReference.h"
+
+namespace neuralref = defb::tests::neuralref;
 
 using namespace defb;
 
@@ -1132,6 +1137,322 @@ static void testBuiltinMaskModel()
     check (mask[(size_t) band] > 0.55f, "schmaler Peak erhaelt hohe Konfidenz", buf);
 }
 
+static void testNeuralMaskModel()
+{
+    std::printf ("\nResonanceNet-S (eingebettetes trainiertes Modell)\n");
+
+    auto model = ai::createNeuralMaskModel();
+    check (model != nullptr && model->ready(), "neurales Modell ist verfuegbar");
+
+    if (model == nullptr)
+        return;
+
+    check (model->kind() == ai::kModelNeural, "Modell-Kennung ist kModelNeural");
+    check (std::string (model->name()) == "ResonanceNet-S", "Modellname ist ResonanceNet-S");
+
+    std::vector<float> patch ((size_t) Engine::kPatchSize, 0.0f);
+    std::vector<float> mask ((size_t) Engine::kNumBands, 0.0f);
+    float maxDiff = 0.0f;
+    float maxClipDiff = 0.0f;
+
+    for (int p = 0; p < neuralref::kCount; ++p)
+    {
+        for (int t = 0; t < neuralref::kFrames; ++t)
+            for (int b = 0; b < neuralref::kBands; ++b)
+                patch[(size_t) b * Engine::kPatchFrames + (size_t) (t * neuralref::kStride)]
+                    = neuralref::kInput[p][t][b];
+
+        float clip = 0.0f;
+        check (model->infer (patch.data(), mask.data(), clip), "C++-Inferenz auf Referenzpatch");
+
+        for (int b = 0; b < neuralref::kBands; ++b)
+            maxDiff = std::max (maxDiff, std::abs (mask[(size_t) b] - neuralref::kMask[p][b]));
+
+        maxClipDiff = std::max (maxClipDiff, std::abs (clip - neuralref::kClip[p]));
+    }
+
+    char buf[160];
+    std::snprintf (buf, sizeof buf, "max mask diff=%.2e, max clip diff=%.2e",
+                   (double) maxDiff, (double) maxClipDiff);
+    check (maxDiff < 5.0e-4f, "C++-Inferenz entspricht PyTorch", buf);
+    check (maxClipDiff < 5.0e-4f, "Clip-Ausgang entspricht PyTorch", buf);
+
+    std::snprintf (buf, sizeof buf, "reference clip=%.3f", (double) neuralref::kClip[0]);
+    check (neuralref::kClip[0] > 0.5f, "Referenz-Feedbackpatch wird als Feedback bewertet", buf);
+
+    // Inference budget of the embedded model (one worker-thread call per patch).
+    const auto start = std::chrono::steady_clock::now();
+    float clip = 0.0f;
+
+    for (int i = 0; i < 50; ++i)
+        model->infer (patch.data(), mask.data(), clip);
+
+    const double ms = std::chrono::duration<double, std::milli> (
+                          std::chrono::steady_clock::now() - start).count() / 50.0;
+
+    std::snprintf (buf, sizeof buf, "%.2f ms pro Patch", ms);
+    check (ms < 10.0, "Inferenz bleibt unter 10 ms", buf);
+}
+
+// ---------------------------------------------------------------------------
+// Ablation: the same engine patches scored by the built-in heuristic and by
+// the trained network. Uses the real analysis front end, not hand-made input.
+// ---------------------------------------------------------------------------
+namespace
+{
+    struct AblationScore
+    {
+        double precision = 0.0;
+        double recall    = 0.0;
+        double f1        = 0.0;
+        double fpr       = 0.0;
+        int    tp = 0, fp = 0, fn = 0, tn = 0;
+    };
+
+    void prepareAblationPatch (const std::vector<float>& signal, std::vector<float>& patch)
+    {
+        Engine engine;
+        Parameters p;
+        p.mode          = Mode::Analyze;   // detect, but leave the audio alone
+        p.sensitivityDb = 9.0f;
+        p.attackMs      = 80.0f;
+        p.musicGuard    = true;
+        p.aiAssist      = true;      // also publishes the feature patch
+        engine.setParameters (p);
+        engine.prepare (48000.0, 128);
+
+        std::vector<float> l = signal, r = signal;
+
+        for (size_t offset = 0; offset < l.size(); offset += 128)
+        {
+            const int block = (int) std::min<size_t> (128, l.size() - offset);
+            engine.process (l.data() + offset, r.data() + offset, block);
+        }
+
+        patch.assign ((size_t) Engine::kPatchSize, 0.0f);
+        engine.copyAiPatch (patch.data(), (int) patch.size());
+    }
+
+    // A positive counts from the engine's boost floor (0.55): from there the
+    // mask adds real evidence to the DSP tracker. A negative only counts as a
+    // false positive at the trust threshold (0.70), the point where the mask
+    // can overrule the music guard.
+    bool bandHit (const float* mask, int centre)
+    {
+        for (int b = std::max (0, centre - 1); b <= std::min (Engine::kNumBands - 1, centre + 1); ++b)
+            if (mask[(size_t) b] >= 0.55f)
+                return true;
+
+        return false;
+    }
+
+    bool anyBandHit (const float* mask)
+    {
+        for (int b = 0; b < Engine::kNumBands; ++b)
+            if (mask[(size_t) b] >= 0.7f)
+                return true;
+
+        return false;
+    }
+}
+
+static void testNeuralAblation()
+{
+    std::printf ("\nAblation: eingebettetes Netz vs. eingebaute Heuristik\n");
+
+    auto neural  = ai::createNeuralMaskModel();
+    auto builtin = ai::createBuiltinMaskModel();
+
+    if (neural == nullptr || builtin == nullptr)
+    {
+        check (false, "Ablation braucht beide Modelle");
+        return;
+    }
+
+    AblationScore net, ref;
+    int netMusicFp = 0, netToneFp = 0;
+    std::vector<float> patch, mask ((size_t) Engine::kNumBands, 0.0f);
+    const double sr = 48000.0;
+    const int n = (int) (sr * 3.5);
+    const int cases = 16;
+    std::mt19937 rng (4242);
+    std::uniform_real_distribution<float> freqDist (350.0f, 3800.0f);
+
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        const bool positive = pass == 1;
+
+        for (int i = 0; i < cases; ++i)
+        {
+            auto bed = musicBed (n, sr, rng, true);
+            int truthBand = -1;
+
+            if (positive)
+            {
+                const float freq = freqDist (rng);
+                truthBand = 0; // resolved below with a temporary engine
+
+                Engine probe;
+                probe.prepare (sr, 128);
+                truthBand = probe.getBandForFrequency (freq);
+
+                // The resonance must still be rising when the live window ends,
+                // exactly like real feedback and like the training data.
+                const int start = n - (int) (sr * 1.6);
+                const int grow  = (int) (sr * 1.4);
+
+                for (int s = start; s < n; ++s)
+                {
+                    const float k = std::min (1.0f, (float) (s - start) / (float) grow);
+                    const float amp = 1.0e-4f * std::pow (0.30f / 1.0e-4f, k);
+                    const double phase = 2.0 * kPi * freq * (double) s / sr;
+                    bed[(size_t) s] += amp * (std::sin (phase)
+                                              + 0.22f * (float) std::sin (1.0006 * phase + 0.7));
+                }
+            }
+            else if (i >= cases / 2)
+            {
+                // steady harmonic note: tonal, narrow, but not growing
+                const float freq = freqDist (rng);
+                const int start  = (int) (sr * 0.5);
+
+                for (int s = start; s < n; ++s)
+                {
+                    const double t = (double) s / sr;
+                    const double swell = 1.0 + 0.20 * (double) (s - start) / (double) (n - start);
+                    bed[(size_t) s] += (float) (0.09 * swell
+                        * (std::sin (2.0 * kPi * freq * t)
+                           + 0.35 * std::sin (2.0 * kPi * 2.0 * freq * t + 0.4)
+                           + 0.15 * std::sin (2.0 * kPi * 3.0 * freq * t + 0.9)));
+                }
+            }
+
+            prepareAblationPatch (bed, patch);
+
+            float clipNet = 0.0f, clipRef = 0.0f;
+            neural->infer (patch.data(), mask.data(), clipNet);
+            const bool netHit = positive ? bandHit (mask.data(), truthBand)
+                                         : (clipNet >= 0.5f || anyBandHit (mask.data()));
+
+            builtin->infer (patch.data(), mask.data(), clipRef);
+            const bool refHit = positive ? bandHit (mask.data(), truthBand)
+                                         : (clipRef >= 0.5f || anyBandHit (mask.data()));
+
+            // A negative only counts as a false positive when the model fires
+            // somewhere in the patch, not when a harmless low score is shown.
+            bool netFire = netHit;
+            bool refFire = refHit;
+
+            if (positive)
+            {
+                net.tp += netFire ? 1 : 0; net.fn += netFire ? 0 : 1;
+                ref.tp += refFire ? 1 : 0; ref.fn += refFire ? 0 : 1;
+            }
+            else
+            {
+                net.fp += netFire ? 1 : 0; net.tn += netFire ? 0 : 1;
+                ref.fp += refFire ? 1 : 0; ref.tn += refFire ? 0 : 1;
+
+                if (netFire)
+                    (i < cases / 2 ? netMusicFp : netToneFp) += 1;
+            }
+        }
+    }
+
+    auto finish = [] (AblationScore& s)
+    {
+        s.precision = s.tp / (double) std::max (1, s.tp + s.fp);
+        s.recall    = s.tp / (double) std::max (1, s.tp + s.fn);
+        s.f1        = 2.0 * s.precision * s.recall / std::max (1e-9, s.precision + s.recall);
+        s.fpr       = s.fp / (double) std::max (1, s.fp + s.tn);
+    };
+
+    finish (net);
+    finish (ref);
+
+    char buf[220];
+    std::snprintf (buf, sizeof buf, "neural P=%.2f R=%.2f F1=%.2f FPR=%.2f (tp=%d fp=%d fn=%d; music fp=%d, tone fp=%d)",
+                   net.precision, net.recall, net.f1, net.fpr, net.tp, net.fp, net.fn,
+                   netMusicFp, netToneFp);
+    std::printf ("  %s\n", buf);
+    check (net.f1 >= 0.80, "neurales Modell erreicht F1 >= 0.80", buf);
+    check (net.fpr <= 0.20, "neurales Modell bleibt bei FPR <= 0.20", buf);
+
+    std::snprintf (buf, sizeof buf, "builtin P=%.2f R=%.2f F1=%.2f FPR=%.2f (tp=%d fp=%d fn=%d)",
+                   ref.precision, ref.recall, ref.f1, ref.fpr, ref.tp, ref.fp, ref.fn);
+    std::printf ("  %s\n", buf);
+
+    std::snprintf (buf, sizeof buf, "neural F1 %.2f vs builtin %.2f", net.f1, ref.f1);
+    check (net.f1 >= ref.f1 - 0.02, "neurales Modell ist mindestens so gut wie die Heuristik", buf);
+}
+
+static void testNeuralModelOnMusic()
+{
+    std::printf ("\nResonanceNet-S im Musikbett (keine Fehlausloesung)\n");
+
+    const double sr = 48000.0;
+    const int n = (int) (sr * 8.0);
+
+    std::mt19937 rng (91);
+    auto bed = musicBed (n, sr, rng, true);
+    auto l = bed, r = bed;
+
+    Engine engine;
+    Parameters p;
+    p.mode          = Mode::Hunt;
+    p.sensitivityDb = 9.0f;
+    p.attackMs      = 300.0f;
+    p.musicGuard    = true;
+    p.aiAssist      = true;
+    engine.setParameters (p);
+    engine.prepare (sr, 128);
+
+    auto model = ai::createNeuralMaskModel();
+    std::vector<float> patch ((size_t) Engine::kPatchSize, 0.0f);
+    std::vector<float> mask ((size_t) Engine::kNumBands, 0.0f);
+
+    uint32_t lastRevision = 0;
+    int inferences = 0;
+
+    for (size_t offset = 0; offset < l.size(); offset += 128)
+    {
+        const int block = (int) std::min<size_t> (128, l.size() - offset);
+        engine.process (l.data() + offset, r.data() + offset, block);
+
+        const uint32_t revision = engine.getAiPatchRevision();
+
+        if (revision != lastRevision && model != nullptr
+            && engine.copyAiPatch (patch.data(), (int) patch.size()) == (int) patch.size())
+        {
+            lastRevision = revision;
+
+            float clip = 0.0f;
+            if (model->infer (patch.data(), mask.data(), clip))
+            {
+                ai::Mask message {};
+
+                for (int b = 0; b < Engine::kNumBands; ++b)
+                    message.confidence[b] = mask[(size_t) b];
+
+                message.clipProbability = clip;
+                message.model           = ai::kModelNeural;
+                message.timestampMs     = ai::nowMs();
+
+                engine.postAiMask (message);
+                ++inferences;
+            }
+        }
+    }
+
+    NotchInfo info[Engine::kMaxNotches] {};
+    const int count = engine.getNotchInfo (info, Engine::kMaxNotches);
+
+    char buf[160];
+    std::snprintf (buf, sizeof buf, "inferences=%d, notches=%d", inferences, count);
+    check (inferences > 60, "neuraler Worker-Pfad wurde durchlaufen", buf);
+    check (count == 0, "neurales Modell loest keine Notches auf Musik aus", buf);
+}
+
 static void testBuiltinModelOnMusic()
 {
     std::printf ("\nBuilt-in-Maske im Musikbett (keine Fehlausloesung)\n");
@@ -1975,6 +2296,9 @@ int main()
     testFineConfirmation();
     testAiMaskContract();
     testBuiltinMaskModel();
+    testNeuralMaskModel();
+    testNeuralAblation();
+    testNeuralModelOnMusic();
     testAiMaskAssist();
     testBuiltinModelOnMusic();
     testNotchBudget();

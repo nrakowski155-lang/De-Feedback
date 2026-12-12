@@ -186,17 +186,31 @@ namespace
         bool  autoQ;
     };
 
-    // The five starting points cover the workflows this plugin is built for.
+    // 18 starting points for the workflows this plugin is built for.
     // WIDTH is the Auto-Q upper bound, so a higher value means narrower notches.
-    constexpr int kNumFactoryPresets = 5;
+    constexpr int kNumFactoryPresets = 18;
+    static_assert (kNumFactoryPresets == 18, "getNumPrograms() must match");
 
     const FactoryPreset factoryPresets[kNumFactoryPresets] =
     {
-        { "Live Vocal",    1,  9.0f,  8, 18.0f, 16.0f,  60.0f, 2500.0f, 40.0f, 16000.0f, true, true, true },
-        { "Monitor Safe",  1,  7.0f, 16, 24.0f, 16.0f,  40.0f, 2500.0f, 40.0f, 16000.0f, true, true, true },
-        { "Studio Dynamic",2, 10.0f, 16, 18.0f, 24.0f, 100.0f, 4000.0f, 40.0f, 16000.0f, true, true, true },
-        { "Speech",        1,  8.0f, 16, 20.0f, 20.0f,  30.0f, 1500.0f, 80.0f, 12000.0f, true, true, true },
-        { "Full Band",     1, 11.0f, 24, 15.0f, 12.0f, 100.0f, 3000.0f, 50.0f, 18000.0f, true, true, true }
+        { "Live Vocal",       1,  9.0f,  8, 18.0f, 16.0f,  60.0f, 2500.0f, 40.0f, 16000.0f, true, true, true },
+        { "Monitor Safe",     1,  7.0f, 16, 24.0f, 16.0f,  40.0f, 2500.0f, 40.0f, 16000.0f, true, true, true },
+        { "Studio Dynamic",   2, 10.0f, 16, 18.0f, 24.0f, 100.0f, 4000.0f, 40.0f, 16000.0f, true, true, true },
+        { "Speech",           1,  8.0f, 16, 20.0f, 20.0f,  30.0f, 1500.0f, 80.0f, 12000.0f, true, true, true },
+        { "Full Band",        1, 11.0f, 24, 15.0f, 12.0f, 100.0f, 3000.0f, 50.0f, 18000.0f, true, true, true },
+        { "Choir & Ensemble", 1,  8.0f, 20, 20.0f, 20.0f,  80.0f, 3000.0f, 60.0f, 16000.0f, true, true, true },
+        { "Acoustic Guitar",  1,  8.0f, 12, 16.0f, 24.0f,  50.0f, 2500.0f, 70.0f, 16000.0f, true, true, true },
+        { "Drum Kit",         1, 10.0f, 16, 20.0f, 14.0f,  40.0f, 2000.0f, 40.0f, 18000.0f, true, true, true },
+        { "Piano & Keys",     1,  9.0f, 14, 18.0f, 22.0f,  60.0f, 3000.0f, 40.0f, 17000.0f, true, true, true },
+        { "Brass & Winds",    1, 11.0f, 16, 22.0f, 16.0f,  50.0f, 2500.0f, 80.0f, 16000.0f, true, true, true },
+        { "Strings",          1,  9.0f, 16, 18.0f, 20.0f,  70.0f, 3000.0f, 50.0f, 16000.0f, true, true, true },
+        { "Worship",          1,  7.0f, 24, 24.0f, 16.0f,  50.0f, 4000.0f, 40.0f, 16000.0f, true, true, true },
+        { "Theatre Stage",    1,  8.0f, 20, 20.0f, 18.0f,  60.0f, 3000.0f, 50.0f, 16000.0f, true, true, true },
+        { "Conference",       1,  8.0f, 16, 18.0f, 20.0f,  40.0f, 2000.0f, 90.0f, 14000.0f, true, true, true },
+        { "Podcast Studio",   2, 10.0f, 12, 16.0f, 24.0f, 100.0f, 4000.0f, 80.0f, 14000.0f, true, true, true },
+        { "Singer-Songwriter",1,  9.0f, 16, 18.0f, 20.0f,  70.0f, 3000.0f, 60.0f, 16000.0f, true, true, true },
+        { "Monitor Max",      1,  5.0f, 24, 30.0f, 12.0f,  30.0f, 2500.0f, 40.0f, 18000.0f, true, true, true },
+        { "Ring-Out Safe",    1,  6.0f, 24, 26.0f, 18.0f,  20.0f, 8000.0f, 40.0f, 18000.0f, true, true, true }
     };
 }
 
@@ -249,6 +263,11 @@ DeFeedbackAudioProcessor::DeFeedbackAudioProcessor()
         }
     }
 
+    // The embedded, trained ResonanceNet-S runs everywhere. Core ML is only a
+    // faster host for a (larger) installed model, never a requirement.
+    if (maskModel == nullptr)
+        maskModel = defb::ai::createNeuralMaskModel();
+
     if (maskModel == nullptr)
         maskModel = defb::ai::createBuiltinMaskModel();
 
@@ -257,7 +276,9 @@ DeFeedbackAudioProcessor::DeFeedbackAudioProcessor()
     aiModelReady.store (maskModel->ready());
     aiComputeName = maskModel->kind() == defb::ai::kModelCoreMl
                       ? computeUnitsName (units)
-                      : juce::String ("DSP fallback");
+                      : maskModel->kind() == defb::ai::kModelNeural
+                          ? juce::String ("CPU embedded")
+                          : juce::String ("DSP fallback");
 
     aiWorker = std::make_unique<AiWorkerThread> (*this);
     aiWorker->startThread (juce::Thread::Priority::low);

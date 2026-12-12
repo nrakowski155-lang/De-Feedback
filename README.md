@@ -18,13 +18,15 @@ Regler plus Frequenzbereich, Music-Guard-, AI-, AUTO-Q- und LOCK-Schalter
 sowie einen CLEAR-Button. Filter lassen sich per Doppelklick setzen, mit der
 Maus ziehen, per Mausrad in Q ändern und per Rechtsklick einzeln löschen.
 
-Die zweite Ausbaustufe heißt **ResonanceAI**: ein kleines CNN+GRU-Modell
-(ca. 1,21 Mio. Parameter, FP16, Core ML) liefert eine Bandmaske, die der
-DSP-Engine als zusätzliche Evidenz dient. Ohne installiertes Modell läuft ein
-konservativer Built-in-Scorer; ohne frische Maske fällt die Engine automatisch
-auf den reinen DSP-Pfad zurück. Details in [training/README.md](training/README.md)
-und [docs/resonance-ai.md](docs/resonance-ai.md). Der Vergleich mit
-professionellen Feedback-Suppressoren und die offene Checkliste stehen in
+Die zweite Ausbaustufe heißt **ResonanceAI**: ein trainiertes, kausales
+CNN+GRU (ResonanceNet-S, 104 609 Parameter) liefert eine Bandmaske, die der
+DSP-Engine als zusätzliche Evidenz dient. Die Gewichte sind direkt eingebettet
+und laufen offline in C++; ein größeres Core-ML-Modell ist optional. Ohne
+frische Maske fällt die Engine automatisch auf den reinen DSP-Pfad zurück.
+Details in [docs/NEURAL_MODEL.md](docs/NEURAL_MODEL.md),
+[training/README.md](training/README.md) und
+[docs/resonance-ai.md](docs/resonance-ai.md). Der Vergleich mit professionellen
+Feedback-Suppressoren und die offene Checkliste stehen in
 [docs/professional-review.md](docs/professional-review.md).
 
 ---
@@ -198,6 +200,13 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
 | `OFF` | bit-exakte Bypass, keine Analyse |
 | `HUNT` | Live-Modus: erkennt und **hält** die Notches (kein Pumpen). Der klassische Soundcheck-/Bühnen-Modus. |
 | `DYNAMIC` | Studio-Modus: gibt einen Notch wieder frei, wenn die Kopplung länger als die Release-Zeit weg ist. |
+| `ANALYZE` | erkennt und zeigt Kopplungen an, lässt das Audio aber unverändert. Für Soundcheck und Diagnose. |
+| `MANUAL` | keine Erkennung, nur die von Hand gesetzten Filter. |
+
+**18 Werkspresets** decken Live-Gesang, Monitor, Studio, Sprache, Chor, Gitarre,
+Schlagzeug, Klavier, Bläser, Streicher, Worship, Theater, Konferenz, Podcast,
+Singer-Songwriter, Maximal-Schutz und den Ring-Out ab. Sie setzen nur die
+bestehenden Parameter und lassen sich als Ausgangspunkt weiter verändern.
 
 ---
 
@@ -411,7 +420,7 @@ einsetzbar.
 
 | Parameter | Bereich | Default | Bedeutung |
 |---|---|---|---|
-| Mode | Off / Hunt / Dynamic | Hunt | Betriebsart |
+| Mode | Off / Hunt / Dynamic / Analyze / Manual | Hunt | Betriebsart |
 | Sensitivity | 3–24 dB | 9 dB | Wie weit muss ein Peak über dem lokalen Spektralboden liegen? |
 | Notches | 1–24 | 8 | Maximale Anzahl Kerbfilter |
 | Depth | 3–36 dB | 18 dB | Maximale Absenkung pro Notch (adaptiv: so tief wie nötig) |
@@ -442,42 +451,67 @@ setzen, damit musikalische Grundtöne nicht als Feedback gelten.
 
 ## ResonanceAI (KI-Stufe)
 
-**Architektur**
+**ResonanceNet-S ist trainiert und eingebettet.** Das Plugin enthält ein
+kausales CNN+GRU mit **104 609 Parametern** (float32, ca. 0,42 MB) direkt im
+Binary. Es braucht kein Core ML, kein macOS und keine Internetverbindung:
 
-* Der DSP erzeugt alle 256 Samples ein 64-Band-Spektrumpatch (256 Frames,
-  band-major, letzter Frame = aktuell) und veröffentlicht es über einen Seqlock.
-* Ein Worker-Thread (`juce::Thread`) kopiert den Patch, führt das Modell aus und
-  postet eine Bandmaske (0…1) über eine lock-free SPSC-Queue zurück.
-* Die Engine liest die Maske im Analyseframe. Nur wenn sie jünger als 500 ms ist,
-  erhöht sie die Prominenz um bis zu +8 dB; ab 70 % Konfidenz darf sie den
-  Music Guard überstimmen. Ein Veto („Maske sagt kein Feedback“) gibt es bewusst
-  nicht – ein unvalidiertes Modell darf keinen echten Howl unterdrücken.
-* Modell-Laden und Warm-up passieren beim Plugin-Start, nie im Audio-Callback.
+```
+64 Bänder × 64 Frames (jede 4. Frame aus dem 64×256-Patch)
+   + Wachstumskanal (Pegel − Pegel vor 32 Frames)
+   → Conv1d 2→16 (Kernel 3 über Bänder) → ReLU
+   → Conv1d 16→16 → ReLU
+   → GRU 32 Hidden Units, kausal
+   → Sigmoid: Bandmaske [64] + Clip-Wahrscheinlichkeit [1]
+```
 
-**Modell-Vertrag**
+Der DSP erzeugt alle 16 Hops ein 64-Band-Spektrumpatch (256 Frames,
+band-major, letzter Frame = aktuell) und veröffentlicht es über einen Seqlock.
+Ein Worker-Thread kopiert den Patch, führt das Modell aus und postet die
+Bandmaske über eine lock-free SPSC-Queue zurück. Die Engine liest sie im
+Analyseframe: eine Maske jünger als 500 ms erhöht die Prominenz um bis zu
++8 dB; ab 70 % Konfidenz darf sie den Music Guard überstimmen. Ein Veto („Maske
+sagt kein Feedback“) gibt es bewusst nicht – das Modell darf keinen echten
+Howl verhindern. Modellwahl: installiertes Core ML → ResonanceNet-S →
+Built-in-Heuristik. Die Statuszeile zeigt `NEURAL`, `CORE ML` oder `BUILTIN`.
 
-| | |
-|---|---|
-| Eingang | `spectrogram` float32 [1, 1, 64, 256], normalisierte dB (0…1) |
-| Ausgänge | `mask` [1, 64], `clip` [1, 1] |
-| Modell | CNN + GRU, ca. 1,21 Mio. Parameter, FP16, < 10 MB |
-| Laufzeit | Core ML, CPU + Neural Engine (umschaltbar), Fallback Built-in |
+**Gemessen** (Details in [docs/NEURAL_MODEL.md](docs/NEURAL_MODEL.md)):
 
-**Modell installieren**
+| Metrik | ResonanceNet-S | Built-in |
+|---|---|---|
+| Band-Precision (Hold-out, 400 Patches) | **0,835** | 0,366 |
+| Band-Recall | **0,898** | 0,656 |
+| Band-F1 | **0,865** | 0,470 |
+| Clip-FPR | **0,021** | 0,846 |
+
+Im C++-Ablationstest mit 32 echten Engine-Patches trennt das Netz wachsende
+Resonanzen von gehaltenen Harmonischen (F1 1,00, FPR 0,00); die Heuristik
+markiert jede gehaltene Harmonische (FPR 1,00). Die C++-Inferenz stimmt bis
+auf 1,8e-7 mit PyTorch überein (float32-Rundung) und braucht in dieser VM
+8,30 ms pro Patch, außerhalb des Audio-Callbacks.
+
+**Training:** `training/train_neural.py` erzeugt den synthetischen Datensatz,
+trainiert 34 Epochen auf CPU, validiert und exportiert die Gewichte nach
+`Source/ai/NeuralWeights.h` und die Referenzvektoren nach
+`tests/NeuralReference.h`. Der Lauf ist reproduzierbar; die Daten stammen
+vollständig aus diesem Repository, es gibt keine fremden Aufnahmen.
+
+**Grenze:** Der Datensatz ist synthetisch. Precision/Recall auf echten Bühnen
+ist damit nicht belegt; reale Raum- und Mikrofonaufnahmen fehlen. Das ist der
+wichtigste offene Punkt vor einem kommerziellen Release.
+
+**Optional: größeres Core-ML-Modell.** `training/model.py` beschreibt weiterhin
+ein CNN+GRU mit ca. 1,21 Mio. Parametern (FP16, Core ML). Es wird nur genutzt,
+wenn ein trainiertes `ResonanceFeedback.mlmodelc` installiert ist; sonst läuft
+ResonanceNet-S. Installation:
 
 ```bash
 mkdir -p ~/Library/Application\ Support/ResonanceAI
 cp -R ResonanceFeedback.mlmodelc ~/Library/Application\ Support/ResonanceAI/
 ```
 
-Alternativ `RESONANCE_AI_MODEL=/pfad/ResonanceFeedback.mlmodelc` setzen. Die
-Statuszeile zeigt `CORE ML` bzw. `BUILTIN`; `RESONANCE_AI_COMPUTE_UNITS=1|2|3`
-wählt CPU / CPU+NE / alle Einheiten für den Benchmark.
-
-**Training** (PyTorch → Core ML) ist in [training/README.md](training/README.md)
-beschrieben. **Es ist noch kein trainiertes Modell im Repository** – Pipeline,
-Vertrag und Fallback sind fertig; das Training braucht echte Raum- und
-Mikrofonaufnahmen und läuft auf dem Mac.
+Alternativ `RESONANCE_AI_MODEL=/pfad/ResonanceFeedback.mlmodelc` setzen;
+`RESONANCE_AI_COMPUTE_UNITS=1|2|3` wählt CPU / CPU+NE / alle Einheiten.
+Dieses große Modell ist **nicht** Teil des hier dokumentierten Trainings.
 
 ---
 
@@ -486,9 +520,9 @@ Mikrofonaufnahmen und läuft auf dem Mac.
 Der DSP-Kern ist framework-frei und lässt sich überall bauen:
 
 ```bash
-g++ -O2 -std=c++20 -I Source/dsp -I Source/ai \
+g++ -O2 -std=c++20 -I Source/dsp -I Source/ai -I tests \
     tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/ai/MaskModel.cpp \
-    -o defb_tests
+    Source/ai/NeuralMaskModel.cpp -o defb_tests
 ./defb_tests
 ```
 
@@ -520,6 +554,15 @@ Geprüft werden unter anderem:
   Echtzeit** auf einem Kern
 * 64 × 256-Patch: Revision, Wertebereich 0…1, Signalanteil
 * Masken-Vertrag: frische Maske wird übernommen, Modell und Konfidenz gemeldet
+* ResonanceNet-S: C++-Inferenz gegen PyTorch-Referenz → maximale Abweichung
+  **1,8e-7**, drei Hold-out-Patches
+* ResonanceNet-S: Inferenz **8,30 ms/Patch** auf 2 vCPUs, außerhalb des
+  Audio-Callbacks
+* Ablation auf 32 Engine-Patches: Netz **F1 1,00, FPR 0,00**; Heuristik
+  F1 0,67, FPR 1,00 (gehaltene Harmonische werden als Feedback markiert)
+* Hold-out (400 Patches): Band-F1 **0,865**, Clip-FPR **0,021** (Heuristik
+  0,470 / 0,846)
+* neurales Modell über den Worker-Pfad auf 8 s Musik → **keine** Fehlauslösung
 * Built-in-Modell: Stille → niedrige, schmaler Peak → hohe Konfidenz
 * KI-Maske setzt eine gehaltene Resonanz, die der DSP allein verwirft
 * Built-in-Maske über den Worker-Pfad auf 12 s Musik → **keine** Fehlauslösung
@@ -530,16 +573,18 @@ Geprüft werden unter anderem:
   Frequenz und die volle Tiefe (−24 dB gemessen), statt dazwischen zu frieren
 * Reset entfernt alle Notches
 
-Aktueller Stand: **121 Checks, 0 Fehler**.
+Aktueller Stand: **136 Checks, 0 Fehler**.
 
 ---
 
 ## Wie es intern funktioniert
 
 `Source/dsp/DeFeedbackEngine.*` ist der komplette DSP-Algorithmus, ohne JUCE.
-`Source/ai/*` enthält den Modell-Vertrag, die Built-in-Maske, die Lock-free-Queue
-und die Core-ML-Bridge. `Source/PluginProcessor.*` ist die Host-Anbindung
-(Parameter, Busse, State, AI-Worker), `Source/PluginEditor.*` die Oberfläche.
+`Source/ai/*` enthält den Modell-Vertrag, die eingebetteten Gewichte
+(`NeuralWeights.h`), die C++-Inferenz (`NeuralMaskModel.cpp`), die Built-in-Maske,
+die Lock-free-Queue und die Core-ML-Bridge. `Source/PluginProcessor.*` ist die
+Host-Anbindung (Parameter, Busse, State, AI-Worker), `Source/PluginEditor.*`
+die Oberfläche.
 
 Signalfluss pro Block:
 
@@ -588,11 +633,13 @@ endlos auf- und zuzumachen.
   Projekts (Linux-Container) wurde der DSP-Kern vollständig kompiliert und
   getestet; ein AU-Bundle wurde dort nicht gelinkt, dafür ist Xcode nötig. Die
   Core-ML-Bridge ist macOS-only und wurde hier nur reviewt, nicht kompiliert.
-* Ohne installiertes, trainiertes Modell arbeitet die KI-Stufe mit dem
-  Built-in-Scorer (Schmalbandigkeit + Wachstum). Der eigentliche Gewinn
-  (Gesang vs. Feedback) entsteht erst mit dem trainierten Modell.
-* Die Performance-Ziele (Inferenz p95 < 10 ms, < 150 MB, < 10 % eines Kerns,
-  keine Dropouts, Latenz in Logic) sind **nicht gemessen**. Die GUI wurde nie
+* Das eingebettete Modell wurde ausschließlich auf synthetischen Daten
+  trainiert. Auf echten Stimmen, Chören und Räumen ist die Trefferquote
+  **nicht** gemessen; dafür fehlen lizenzierte Aufnahmen. Bis dahin bleibt der
+  DSP-Pfad die Sicherheitsebene, die KI nur zusätzliche Evidenz.
+* Die Inferenz des eingebetteten Netzes ist mit 8,30 ms/Patch auf 2 vCPUs
+  gemessen (außerhalb des Audio-Callbacks). M3-p95, Speicher, CPU-Anteil,
+  Dropouts und die Latenz in Logic sind **nicht** gemessen. Die GUI wurde nie
   gerendert, weil in dieser Umgebung kein macOS-Display verfügbar ist.
 
 ## Lizenz

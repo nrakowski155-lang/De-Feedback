@@ -55,7 +55,8 @@ target_sources(DeFeedback PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/dsp/DeFeedbackEngine.cpp
-    Source/ai/MaskModel.cpp)
+    Source/ai/MaskModel.cpp
+    Source/ai/NeuralMaskModel.cpp)
 
 if (APPLE AND DEFB_WITH_COREML)
     target_sources(DeFeedback PRIVATE Source/ai/CoreMlMaskModel.mm)
@@ -87,7 +88,8 @@ if (DEFB_BUILD_TESTS)
     add_executable(defb_dsp_tests
         tests/dsp_test.cpp
         Source/dsp/DeFeedbackEngine.cpp
-        Source/ai/MaskModel.cpp)
-    target_include_directories(defb_dsp_tests PRIVATE Source/dsp Source/ai)
+        Source/ai/MaskModel.cpp
+        Source/ai/NeuralMaskModel.cpp)
+    target_include_directories(defb_dsp_tests PRIVATE Source/dsp Source/ai tests)
     set_target_properties(defb_dsp_tests PROPERTIES CXX_STANDARD 20)
 endif()

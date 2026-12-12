@@ -6,12 +6,14 @@ Version 1.2.0, Kanal `latest` (Rolling-Release).
 
 | Kriterium | Nachweis |
 | --- | --- |
-| DSP-Korpus ohne Fehler | 121 Checks, 0 Fehler |
+| DSP-Korpus ohne Fehler | 136 Checks, 0 Fehler |
 | Bekannter Fehlalarm G13 | behoben, Regressionstest im Korpus |
 | Geschlossener Kreis stabil | 0,000 vs. 0,252, Spitze nicht erhöht |
 | Reaktion < 150 ms | 70 ms gemessen |
 | Echtzeit-Regeln | Code-Durchsicht, keine Allokation/Sperre im Callback |
-| Zustand/Presets | State-Roundtrip-Tests grün |
+| Zustand/Presets | State-Roundtrip-Tests grün, 18 Werkspresets |
+| Neuronales Modell | trainiert, eingebettet, C++ = PyTorch (1,8e-7) |
+| Modell-Ablation | F1 1,00 / FPR 0,00 auf 32 Engine-Patches |
 | Installer/Uninstaller | vorhanden, in der CI gebaut (macOS) |
 
 ## Blocker (extern)
@@ -20,7 +22,8 @@ Version 1.2.0, Kanal `latest` (Rolling-Release).
 | --- | --- | --- |
 | Kein macOS/Xcode hier | pluginval Stufe 8/10, AU-Val, GUI-Test, Hörtest nicht ausgeführt | macOS-Runner (CI vorhanden) |
 | Keine Zertifikate | keine Developer-ID-Signatur, keine Notarisierung | Apple-Zertifikat + Zugangsdaten |
-| Keine Raumaufnahmen | kein praxisvalidiertes KI-Modell | lizenzierte Aufnahmen |
+| Keine Raumaufnahmen | Modell nur synthetisch validiert, keine Feld-FPR | lizenzierte Aufnahmen + Hold-out je Raum |
+| Keine M3-Messung | Inferenz p95 auf Zielhardware unbekannt | M3/Mac-Runner |
 | Kein Windows-Build | Windows-Installer, ASIO/WASAPI ungeprüft | Windows-Runner |
 
 ## Bewertung

@@ -1,18 +1,44 @@
 # ResonanceAI – Training Pipeline
 
-The plugin ships the **inference contract and the fallback**, not a trained
-model. This directory contains the pipeline that produces the model:
+There are two models:
+
+1. **ResonanceNet-S** – the compact model that ships inside the plugin. It is
+trained, evaluated and embedded as float32 weights in
+`Source/ai/NeuralWeights.h`; the C++ inference lives in
+`Source/ai/NeuralMaskModel.cpp`. See [../docs/NEURAL_MODEL.md](../docs/NEURAL_MODEL.md).
+2. **The large Core ML model** – an optional CNN+GRU with ~1.21 M parameters.
+Its pipeline is written against the same tensor contract but was not trained
+in this workspace (no Core ML, no M3). Its numbers below remain targets.
 
 ```
+train_neural.py  →  NeuralWeights.h + NeuralReference.h  (shipped, CPU)
+     compact CNN+GRU
+
 synthesize.py  →  train.py  →  export_coreml.py  →  benchmark_coreml.py
    patches        CNN + GRU        .mlpackage          CPU / NE / All
 ```
 
-> **Status:** the scripts are written against the exact tensor contract of the
-> plugin, but they were **not executed in this workspace** (no PyTorch, no
-> Core ML, no M3). The numbers in the table below are development targets, not
-> measured results. Run the pipeline on the target Mac and record the real
-> values before quoting them.
+> **Measured ResonanceNet-S status:** 104 609 parameters, 34 epochs on CPU,
+> band F1 0.865 / clip FPR 0.021 on 400 held-out synthetic patches, and
+> 1.8e-7 maximum difference between the C++ and PyTorch inference. The
+> dataset is synthetic; real recordings are still required for a production
+> release.
+
+## 0. Embedded model (shipped)
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r training/requirements.txt
+
+# generates 1500/250/400 patches (cached), trains 34 epochs and exports
+python3 training/train_neural.py --train 1500 --val 250 --test 400 --epochs 34
+```
+
+The script prints the held-out metrics, writes the checkpoint to
+`training/checkpoints/`, the metrics JSON next to it, the weights to
+`Source/ai/NeuralWeights.h` and three reference patches with their PyTorch
+outputs to `tests/NeuralReference.h`. The C++ test then checks the embedded
+inference against those vectors.
 
 ## 1. Contract (fixed – must match `Source/ai/AiTypes.h`)
 
@@ -76,8 +102,8 @@ cp -R training/export/ResonanceFeedback.mlmodelc \
 ```
 
 Then restart Logic (or the host) so the plugin reloads the model. The editor
-status line shows `CORE ML` once the model is active and `BUILTIN` while the
-fallback is in use.
+status line shows `NEURAL` for the embedded ResonanceNet-S, `CORE ML` once the
+large model is active and `BUILTIN` only if neither is available.
 
 Compute units (benchmark configuration) can be forced with:
 
@@ -114,9 +140,13 @@ programme material" case; the model must not make that worse.
 
 | Metric | Target | Measured |
 |---|---|---|
-| Parameters | ~1.2 M (1.21 M by construction) | `python3 training/model.py` prints the exact count |
-| Model size | < 10 MB | ~2.4 MB FP16 weights |
-| Inference p95 | < 10 ms | **not measured** – run `benchmark_coreml.py` on the M3 |
+| ResonanceNet-S parameters | compact | **104 609**, 0.42 MB float32 |
+| ResonanceNet-S inference | < 10 ms | **8.30 ms/Patch** on 2 vCPUs, one thread |
+| ResonanceNet-S band F1 | — | **0.865** on 400 held-out synthetic patches |
+| ResonanceNet-S clip FPR | low | **0.021** (heuristic 0.846) |
+| Large model parameters | ~1.2 M (1.21 M by construction) | `python3 training/model.py` prints the exact count |
+| Large model size | < 10 MB | ~2.4 MB FP16 weights |
+| Large model inference p95 | < 10 ms | **not measured** – run `benchmark_coreml.py` on the M3 |
 | Memory | < 150 MB runtime | **not measured** |
 | Detection latency | < 100 ms where acoustically possible | DSP: 2048 pt window, onset lane cuts a climbing non-harmonic peak after ~21 ms (half depth, withdrawn after 96 ms if unconfirmed), full depth after the attack (default 60 ms); AI adds one patch interval (~85 ms) |
 | Added DSP latency | 0 samples | by design, causal filters, no lookahead |

@@ -25,6 +25,7 @@ inline constexpr int kPatchSize   = kNumBands * kPatchFrames;
 inline constexpr int kModelNone    = 0;
 inline constexpr int kModelBuiltin = 1;
 inline constexpr int kModelCoreMl  = 2;
+inline constexpr int kModelNeural  = 3; // embedded ResonanceNet-S (trained)
 
 // A mask older than this is ignored, so the detector falls back to pure DSP
 // when the worker thread stalls or the host suspends processing.

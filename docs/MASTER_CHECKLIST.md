@@ -9,7 +9,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Punkt | Status | Nachweis / Grund |
 | --- | --- | --- |
 | Alle Quelldateien untersucht | VERIFIED | `docs/PRODUCTION_AUDIT.md` |
-| DSP-Engine analysiert | VERIFIED | Engine ohne JUCE, 121 Checks |
+| DSP-Engine analysiert | VERIFIED | Engine ohne JUCE, 136 Checks |
 | Prozessor, UI, KI, Training, Tests, CMake, Actions, Installer | VERIFIED | Audit §1 |
 | Unvollständige Implementierungen benannt | VERIFIED | Audit §2 (G13, R1–R7) |
 | Datenrennen/Speicher/Performance geprüft | VERIFIED | Code-Durchsicht, Snapshot-Muster |
@@ -20,7 +20,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 
 | Punkt | Status | Nachweis / Grund |
 | --- | --- | --- |
-| FFT-Erkennung, Peak-Erkennung, Interpolation | VERIFIED | 121 Checks, 0,22 Hz Fehler bei 1237 Hz |
+| FFT-Erkennung, Peak-Erkennung, Interpolation | VERIFIED | 136 Checks, 0,22 Hz Fehler bei 1237 Hz |
 | Spektrale Umgebung, Isolation | VERIFIED | ±1/6 Oktave, 6 dB |
 | Zeitliche Frequenzstabilität | VERIFIED | `longSteady`, `stationary`; Glissando-Test grün |
 | Wachstumsanalyse relativ | VERIFIED | G13-Regression + Korpus |
@@ -102,16 +102,17 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 
 | Punkt | Status | Grund |
 | --- | --- | --- |
-| Architektur, Features, Normalisierung, Ein-/Ausgabe | VERIFIED | Vertragstest, `docs/resonance-ai.md` |
+| Architektur, Features, Normalisierung, Ein-/Ausgabe | VERIFIED | Vertragstest, `docs/NEURAL_MODEL.md` |
 | Zeitliche Zuordnung, veraltete Ergebnisse verworfen | VERIFIED | Revisionszähler |
-| Modellvalidierung, Versionierung, Kompatibilität | VERIFIED | Contract-Test, Version im Modellkopf |
-| Synthetische Datengenerierung, Raum/Geräte/Störungen | IMPLEMENTED | Pipeline vorhanden |
-| Reales Training und unabhängige Validierung | BLOCKED | keine Raumaufnahmen |
-| Precision/Recall/F1/FPR/FNR, Kalibrierung | OPEN | ohne validiertes Modell nicht sinnvoll |
-| Inferenzzeit p50/p95/p99, RAM | BLOCKED | nur auf macOS/Apple Silicon sinnvoll |
-| DSP-only vs. Built-in vs. neuronales Modell | IMPLEMENTED | Built-in-Scorer im Test, neuronales Modell nicht vorhanden |
-| Core ML/ANE, ONNX für Windows | BLOCKED | Plattform-SDKs fehlen |
-| Kein Modell im Audio-Thread, Fallback | VERIFIED | Hintergrund-Thread, DSP-Fallback |
+| Modellvalidierung, Versionierung, Kompatibilität | VERIFIED | constexpr-Gewichte, PyTorch-Referenz 1,8e-7 |
+| Synthetische Datengenerierung, Raum/Geräte/Störungen | VERIFIED | 1500/250/400 Patches erzeugt, Cache |
+| Tatsächliches Training (CPU, 34 Epochen) | VERIFIED | 86,7 s, bestes Val-Loss 0,1038 |
+| Precision/Recall/F1/FPR auf Hold-out | VERIFIED (synthetisch) | Band-F1 0,865, Clip-FPR 0,021 auf 400 Patches |
+| Ablation neuronales Modell vs. Heuristik | VERIFIED | 32 Engine-Patches: F1 1,00 vs. 0,67; FPR 0,00 vs. 1,00 |
+| Inferenzzeit, RAM | VERIFIED (VM) / BLOCKED (M3) | 8,30 ms/Patch, 2 vCPUs; M3 nicht gemessen |
+| Training/Fine-Tuning auf echten Aufnahmen | BLOCKED | keine lizenzierten Raum-/Gesangsaufnahmen |
+| Großes Core-ML-Modell (1,21 Mio.) | BLOCKED | nicht trainiert, Plattform-SDK fehlt |
+| Kein Modell im Audio-Thread, Fallback | VERIFIED | Hintergrund-Thread, DSP-Fallback, Status `NEURAL` |
 
 ## 7 Betriebsmodi
 
@@ -162,7 +163,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 
 | Punkt | Status | Grund |
 | --- | --- | --- |
-| 18 Factory-Presets | IN PROGRESS | sechs vorhanden (Vocal, Speech, Choir, Acoustic, Stage, Max) |
+| 18 Factory-Presets | IMPLEMENTED | 18 Einträge in `factoryPresets`; nicht im GUI-Lauf geprüft |
 | Eigene Presets, Import/Export, Kategorien, Favoriten | IMPLEMENTED | ValueTree-Presets |
 | Versionierung, Werksreset, Fehlerbehandlung | IMPLEMENTED | Version im Preset |
 | Raumprofile (speichern/laden/exportieren, permanente Filter) | OPEN | |
@@ -197,7 +198,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Latenz 0 Samples | VERIFIED | Analyse aus dem Hop-Puffer |
 | Erste Reaktion < 30 ms (Ziel) | OPEN | gemessen 70 ms; Ziel nicht erreicht, Sicherheit hat Vorrang |
 | Unterdrückung < 100 ms | VERIFIED | Howl nach 70 ms bei 0,103 (von 0,300) |
-| KI p95 < 10 ms auf M3 | BLOCKED | keine Hardware |
+| KI p95 < 10 ms auf M3 | BLOCKED | keine Hardware; 8,30 ms/Patch auf 2 vCPUs gemessen |
 | 32 Instanzen, 24 h Lauf | BLOCKED | keine Hardware |
 | 44,1–192 kHz, 32–2048 Samples | VERIFIED | Tests je Rate und Blockgröße |
 
@@ -224,11 +225,13 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 
 | Punkt | Status | Grund |
 | --- | --- | --- |
-| DSP-Tests (Statik, mehrere, schnell/langsam, tief/hoch, Pegel, geschlossener Kreis, Raten, Blöcke, NaN, Clipping, Offline) | VERIFIED | 121 Checks |
+| DSP-Tests (Statik, mehrere, schnell/langsam, tief/hoch, Pegel, geschlossener Kreis, Raten, Blöcke, NaN, Clipping, Offline) | VERIFIED | 136 Checks |
 | Wandernde Howls, veränderliche Schleifen | OPEN | |
 | Filterkapazität voll, permanent/dynamisch/manuell/hybrid | VERIFIED | Kapazitäts- und Sperrtests |
 | ASan/UBSan/TSan, Leaks, Races, Fuzzing | OPEN | nicht in der CI |
 | Schnelles GUI-Öffnen/Schließen, GUI+Audio gleichzeitig | BLOCKED | macOS |
+| Modell-Referenztest C++ vs. PyTorch | VERIFIED | 1,8e-7 auf drei Hold-out-Patches |
+| Ablation Netz vs. Heuristik | VERIFIED | 32 Engine-Patches, F1 1,00/FPR 0,00 vs. 0,67/1,00 |
 | pluginval in CI, Stufe steigern | IN PROGRESS | Stufe 5 grün |
 | State-Roundtrip, Preset-Migration | VERIFIED | Tests |
 | GUI-Rendering-/Accessibility-Tests | BLOCKED | macOS |
@@ -278,7 +281,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Troubleshooting, FAQ, Systemanforderungen, Kompatibilität | IN PROGRESS | README teilweise |
 | Architektur, Entwicklung, Build, Training, Test, Release | VERIFIED | `docs/` |
 | Changelog | VERIFIED | `CHANGELOG.md` |
-| Webseite aktualisiert | OPEN | 121 Checks noch nicht überall nachgezogen |
+| Webseite aktualisiert | OPEN | 136 Checks und Modell noch nicht auf der Website |
 
 ## 22 Definition of Done (Produkt)
 
@@ -289,11 +292,11 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Keine reproduzierbaren Abstürze | BLOCKED (kein GUI-Lauf) |
 | Keine bekannten Datenrennen | VERIFIED (Durchsicht) |
 | Keine relevanten Speicherlecks | BLOCKED (kein ASan-Lauf) |
-| Alle automatisierten Tests grün | VERIFIED (121/121) |
+| Alle automatisierten Tests grün | VERIFIED (136/136) |
 | Alle Plugin-Validierungen grün | IN PROGRESS (Stufe 5) |
 | Installer zuverlässig getestet | BLOCKED (macOS) |
 | Reale Performance-Messungen | VERIFIED (31,4×) |
 | Reale Praxisvalidierung | BLOCKED |
-| KI-Angaben gedeckt | VERIFIED (keine Modellversprechen) |
+| KI-Angaben gedeckt | VERIFIED (trainiertes Modell, Messwerte und Grenzen dokumentiert) |
 | Kommerzielle Lizenzfragen geklärt | OPEN |
 | Keine Release-Blocker | OPEN (Signatur, pluginval, Hardware) |
