@@ -108,7 +108,7 @@ P2 = Ausbau/Nische.
 | A01 | Automatische Notch-Erkennung | P0 | ✅ | 2048-FFT, 5,33 ms Hop |
 | A02 | Proaktive Erkennung vor Hörbarkeit | P0 | ✅ | Vorhersage 90 ms, Onset-Spur |
 | A03 | Bestätigung durch 4096-FFT | P0 | ✅ | Frequenz und Breite |
-| A04 | Auto-Q aus gemessener Breite | P0 | ✅ | 12–80, WIDTH ist die Obergrenze (Welle 1) |
+| A04 | Auto-Q aus gemessener Breite | P0 | ✅ | 8–80, WIDTH ist die Obergrenze (Welle 1) |
 | A05 | Sehr schmale Kerben (1/60…1/80 Oktave) | P0 | ✅ | Q 80 ≈ 1/55 Oktave, über WIDTH erreichbar; Auto startet breiter |
 | A06 | Feste Filter (Fixed/Single-Shot) | P0 | ✅ | LOCK pinnt Filter (Welle 1) |
 | A07 | Gemischter Betrieb fix + dynamisch | P0 | ✅ | LOCK friert das aktuelle Set ein, neue Howls bleiben dynamisch |
@@ -191,7 +191,7 @@ P2 = Ausbau/Nische.
 | C02 | Universal Binary | P0 | ✅ | arm64 + x86_64 |
 | C03 | auval | P0 | ✅ | CI, diagnostisch |
 | C04 | VST3-Validator | P1 | ✅ | pluginval bringt ihn mit (Welle 1) |
-| C05 | pluginval | P1 | 🟡 | CI, Stufe 5, blockierend; Ziel Stufe 8 |
+| C05 | pluginval | P1 | 🟡 | CI Stufe 5 grün (Lauf #29); Ziel Stufe 8 |
 | C06 | Parameter-Automation | P0 | ✅ | APVTS |
 | C07 | Parameterbereiche geclamped | P0 | ✅ | Engine clamp |
 | C08 | Zustand versioniert | P1 | ✅ | `stateVersion` (Welle 1) |
@@ -291,7 +291,7 @@ und Zustand, danach die sichtbaren Funktionen, danach CI-Härtung.
 * [x] manuelles Hinzufügen (Doppelklick), Verschieben/Vertiefen (Ziehen),
       Q (Mausrad), Löschen (Rechtsklick)
 * [x] gesperrte Filter im Host-Zustand speichern und wiederherstellen
-* [x] 24 Filter, Q bis 80, Auto-Q 12–80
+* [x] 24 Filter, Q bis 80, Auto-Q 8–80
 * [x] Summenkurve, Spektralboden, Tiefe, Auswahl, kollisionsfreie Labels
 * [x] LOCK-Button, Tooltips
 * [x] 5 Werkspresets
@@ -338,7 +338,7 @@ und Zustand, danach die sichtbaren Funktionen, danach CI-Härtung.
 | LOCK hält Filter | Test: zwei gesperrte Filter, neuer Howl, Filter bleiben |
 | Zustand enthält Filter | `NOTCHES`-Kind im XML mit Frequenz, Q, Tiefe, Flags |
 | 24 Filter | `kMaxNotches == 24`, Test |
-| Q bis 80 | Auto-Q-Test akzeptiert 12–80, Extremtest mit Q 80 |
+| Q bis 80 | Auto-Q-Test akzeptiert 8–80, Extremtest mit Q 80 |
 | Manuelle Filter | Test: add/update/remove/restore |
 | DSP bleibt stabil | bestehender geschlossener Kreis und +15-dB-Test |
 | Keine Regression | alle bisherigen Checks weiter grün |
@@ -348,8 +348,13 @@ Die genauen Ergebnisse stehen am Ende von `README.md` und im CI-Lauf.
 ### Ergebnis Welle 1 (2026-12-12)
 
 * DSP-Tests: **72 Checks, 0 Fehler** (vorher 54).
-* 24 Filter, Auto-Q 12–80 mit WIDTH als Obergrenze.
+* 24 Filter, Auto-Q 8–80 mit WIDTH als Obergrenze.
 * LOCK, manuelle Filter, Projektzustand und Werkspresets sind umgesetzt.
 * Demo neu gerendert: 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz.
+* macOS-CI **#29** (Commit `5155339`): Universal-Build, 72 DSP-Checks,
+  pluginval VST3 Stufe 5, Installer/Deinstaller/Bootstrap und Rolling-Release
+  grün. Alle fünf Release-Assets gegen `SHA256SUMS` geprüft: OK.
+* auval läuft auf dem headless Runner nur diagnostisch und blockiert nicht;
+  ein echter AU-Test bleibt ein Punkt für einen Runner mit Audio-Session.
 * Offen und benannt: **G13** – im Demo-Bett ohne Howls entsteht ein Notch
   bei 949,85 Hz. Das ist der nächste DSP-Prüfpunkt, kein verstecktes Detail.

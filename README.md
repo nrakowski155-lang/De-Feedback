@@ -179,7 +179,7 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
   beim Speichern des Projekts erhalten; neue Rückkopplungen werden weiter
   dynamisch bekämpft
 * RBJ-Peaking-Biquads; **automatischer Q** aus der gemessenen Peak-Breite
-  (12–80, der WIDTH-Regler ist die Obergrenze) oder fester Q. Die
+  (8–80, der WIDTH-Regler ist die Obergrenze) oder fester Q. Die
   Analysefenster-Breite wird vorher abgezogen, damit tiefe Resonanzen keine
   breite Kerbe und damit keine Stimme mitnehmen. Auto-Q startet bewusst
   breiter und schmalert sich erst, wenn der Howl sitzt – eine zu schmale
@@ -283,7 +283,9 @@ Trainings-Pipeline aus: 12 synthetische Patches mit Shape-, Wertebereichs- und
 Positiv-Label-Prüfung. Damit ist `training/synthesize.py` nicht nur syntaktisch
 abgesichert. Das VST3 wird zusätzlich mit **pluginval** (Stufe 5, ohne
 GUI-Tests) auf Lifecycle, Zustand, Parameter und Audio geprüft; ein Fehlschlag
-bricht den Lauf ab.
+bricht den Lauf ab. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
+72 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
+fünf Release-Assets stimmen mit `SHA256SUMS` überein.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
 Nach dem Download aus GitHub die Quarantäne entfernen:

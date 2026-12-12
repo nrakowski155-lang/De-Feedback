@@ -49,7 +49,7 @@ Der Audio-Thread:
 | 2048-FFT, Hop 256 | `Engine::kFftSize/kHop` | Tests, Patch-Contract |
 | 4096-FFT zur Bestätigung | `Engine::refineTracks`, alle 16 Hops | 1237,4 Hz → 0,3 Hz Fehler |
 | 24 Notches, davon fixe Filter per LOCK | `Engine::kMaxNotches = 24` | Budget-Test, Extremtest, Lock-Test |
-| Automatischer Q | −6-dB-Breite der 4096-FFT → Q 12…80, durch WIDTH begrenzt | Test: Q = 80 bei WIDTH 80 |
+| Automatischer Q | −6-dB-Breite der 4096-FFT → Q 8…80, durch WIDTH begrenzt | Test: Q = 80 bei WIDTH 80 |
 | Adaptive Absenkung | 80–100 % der Depth, abhängig von Prominenz | Demo: 15,5–16,8 dB bei Depth 18 |
 | Attack/Release, Auto-Release | Tracker + `releaseMs` im Dynamic-Modus | Dynamic-Test |
 | Music Guard | Harmonischen-/Wachstums-/Pegeltest | 12 s Programm ohne Fehlauslösung |
