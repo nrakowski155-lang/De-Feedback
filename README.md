@@ -1,5 +1,9 @@
 # De-Feedback
 
+**Produktwebseite:** [de-feedback.web.app](https://de-feedback.web.app/) —
+Installer, Uninstaller und Produktinformationen. Websitequellen und gezielter
+Firebase-Hosting-Workflow: [website/README.md](website/README.md).
+
 Adaptive Rückkopplungs-Unterdrückung („De-Feedback") als **Audio Unit (AU)** für
 Logic Pro, plus VST3 und Standalone-App. Das Plugin hört dem Signal zu, erkennt
 pfeifende Koppelfrequenzen und setzt genau dort schmale, tiefe Kerbfilter – ohne
@@ -9,7 +13,7 @@ Vorbild ist der Arbeitsablauf von *Waves Feedback Hunter* bzw. *De-Feedback*:
 live einschleifen, Monitoranlage ausklingeln lassen, Notches setzen, fertig.
 
 Die Oberfläche zeigt das Live-Spektrum mit Spektralboden und Filterkurve,
-markiert jede gesetzte Frequenz mit Frequenzlabel und Tiefe und bietet sechs
+markiert jede gesetzte Frequenz mit Frequenzlabel und Tiefe und bietet acht
 Regler plus Frequenzbereich, Music-Guard-, AI-, AUTO-Q- und LOCK-Schalter
 sowie einen CLEAR-Button. Filter lassen sich per Doppelklick setzen, mit der
 Maus ziehen, per Mausrad in Q ändern und per Rechtsklick einzeln löschen.
@@ -510,7 +514,7 @@ Geprüft werden unter anderem:
 * Dynamic-Modus gibt den Notch frei, wenn die Kopplung weg ist
 * 4096er-Bestätigung: 1237,4 Hz auf **0,22 Hz** genau, Auto-Q bis 80 (WIDTH 80)
 * Extremwerte (24 Notches, −36 dB, Q 80, 96 kHz) bleiben stabil und endlich
-* Rechenbudget: 8 s Stereo mit aktiven Notches in ~0,16 s = **> 45×
+* Rechenbudget: 8 s Stereo mit aktiven Notches in ~0,17 s = **> 40×
   Echtzeit** auf einem Kern
 * 64 × 256-Patch: Revision, Wertebereich 0…1, Signalanteil
 * Masken-Vertrag: frische Maske wird übernommen, Modell und Konfidenz gemeldet
@@ -520,9 +524,11 @@ Geprüft werden unter anderem:
 * manuelle Filter: setzen, verschieben, Q ändern, löschen, wiederherstellen
 * LOCK: zwei feste Filter bleiben stehen, wenn ein neuer Howl dazukommt
 * fester Zustand: nur gesperrte Filter werden gespeichert, dynamische nicht
+* Koeffizienten-Smoothing: ein verschobener fester Filter erreicht die neue
+  Frequenz und die volle Tiefe (−24 dB gemessen), statt dazwischen zu frieren
 * Reset entfernt alle Notches
 
-Aktueller Stand: **71 Checks, 0 Fehler**.
+Aktueller Stand: **72 Checks, 0 Fehler**.
 
 ---
 

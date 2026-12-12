@@ -1234,7 +1234,7 @@ static void testNotchManagement()
     Engine engine;
     Parameters p;
     p.mode       = Mode::Hunt;
-    p.maxNotches = 8;
+    p.maxNotches = 1; // the manual filter owns the only slot: no automatic extra
     engine.setParameters (p);
     engine.prepare (48000.0, 128);
 
@@ -1271,6 +1271,23 @@ static void testNotchManagement()
     savedCount = engine.getSavedNotches (saved, 4);
     check (savedCount == 1 && std::abs (saved[0].depthDb - 24.0f) < 0.6f,
            "neue Tiefe wird gespeichert", buf);
+
+    // The coefficient smoothing must arrive at the new design, not freeze a
+    // fraction of the way there. A 1250 Hz tone through the updated filter is
+    // attenuated by the requested 24 dB; a notch stuck near 1075 Hz would let
+    // most of it through.
+    std::vector<float> tone ((size_t) 4800);
+    for (size_t i = 0; i < tone.size(); ++i)
+        tone[i] = 0.1f * (float) std::sin (2.0 * kPi * 1250.0 * (double) i / 48000.0);
+
+    auto filteredL = tone, filteredR = tone;
+    engine.process (filteredL.data(), filteredR.data(), (int) tone.size());
+
+    const std::vector<float> tail (filteredL.end() - 2400, filteredL.end());
+    const double toneLevel = toneAmplitude (tail, 1250.0, 48000.0);
+    std::snprintf (buf, sizeof buf, "amp=%.4f (%.1f dB)", toneLevel,
+                   20.0 * std::log10 (std::max (toneLevel, 1.0e-9) / 0.1));
+    check (toneLevel < 0.02, "Koeffizienten erreichen die neue Frequenz", buf);
 
     engine.removeNotch (info[0].id);
     processSilence (engine, 48000);

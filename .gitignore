@@ -14,3 +14,9 @@ training/export/
 # Local package output
 dist/
 artifacts/
+
+# Website tooling and local validation artifacts
+.firebase/
+*-debug.log
+.playwright-cli/
+output/

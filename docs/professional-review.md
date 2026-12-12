@@ -205,7 +205,7 @@ P2 = Ausbau/Nische.
 | C16 | Thread-Sicherheit UI/Audio | P0 | ✅ | Kommando-Queue (Welle 1) |
 | C17 | Kein Lock im Audio-Thread | P0 | ✅ | Producer-Mutex nur UI |
 | C18 | Realtime-Sicherheit | P0 | ✅ | Audits + Tests |
-| C19 | CPU-Budget | P1 | 🟡 | DSP > 30× Echtzeit; Plugin nicht gemessen |
+| C19 | CPU-Budget | P1 | 🟡 | DSP ~45–50× Echtzeit; Plugin nicht gemessen |
 | C20 | Speicherbudget | P1 | 🟡 | feste Arrays, kein Limit gemessen |
 | C21 | Ad-hoc-Signatur | P0 | ✅ | CI |
 | C22 | Notarisierung | P1 | ❌ | Zertifikat nötig |
@@ -347,7 +347,7 @@ Die genauen Ergebnisse stehen am Ende von `README.md` und im CI-Lauf.
 
 ### Ergebnis Welle 1 (2026-12-12)
 
-* DSP-Tests: **71 Checks, 0 Fehler** (vorher 54).
+* DSP-Tests: **72 Checks, 0 Fehler** (vorher 54).
 * 24 Filter, Auto-Q 12–80 mit WIDTH als Obergrenze.
 * LOCK, manuelle Filter, Projektzustand und Werkspresets sind umgesetzt.
 * Demo neu gerendert: 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz.

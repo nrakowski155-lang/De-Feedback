@@ -118,30 +118,31 @@ public:
     static constexpr int kDisplayBins = 1024;
     static constexpr int kConfirmEvery = 2;            // ~11 ms at 48 kHz: exact
                                                        // frequency and Q early
-    static constexpr int kOnsetFrames  = 6;            // ~32 ms: first, shallow cut
+    static constexpr int kOnsetFrames  = 4;            // ~21 ms: first, shallow cut
                                                        // while the howl is still
                                                        // building (see analyzeFrame)
     static constexpr int kOnsetRise    = 8;            // frames for the relative
                                                        // growth of the onset lane
-    static constexpr int kOnsetHold   = 22;            // ~120 ms: a hunch that is
+    static constexpr int kOnsetHold   = 18;            // ~96 ms: a hunch that is
                                                        // not confirmed is released
     static constexpr float kOnsetDepthMinDb = 5.0f;
     static constexpr float kOnsetDepthFraction = 0.5f;
     static constexpr float kOnsetQScale = 0.6f;        // wide + shallow: covers the
                                                        // coarse onset frequency
-    static constexpr float kEngageMs   = 5.0f;         // gain ramp of the notch
-    static constexpr float kMinAutoQ   = 12.0f;        // narrow, voice-safe notches
+    static constexpr float kEngageMs   = 3.0f;         // gain ramp of the notch
+    static constexpr float kMinAutoQ   = 8.0f;         // broad enough to avoid ringing
     static constexpr float kMaxAutoQ   = 80.0f;        // reached only when WIDTH asks for it
-    static constexpr float kInitialQMax = 30.0f;       // engage wide, then narrow:
-                                                       // a very narrow notch on a
+    static constexpr float kInitialQMax = 24.0f;       // start at the proven anti-ringing
+                                                       // width, then narrow slowly toward
+                                                       // WIDTH; a very narrow notch on a
                                                        // still-moving howl misses it
     static constexpr float kAutoQSlew   = 0.04f;       // per analysis frame (~5 ms)
     static constexpr int kTrendFrames  = 9;            // ~48 ms growth regression: a
                                                        // single frame difference is
                                                        // too noisy to extrapolate
-    static constexpr float kPredictHorizonMs   = 70.0f;// how far the build-up is
+    static constexpr float kPredictHorizonMs   = 90.0f; // how far the build-up is
                                                        // predicted ahead
-    static constexpr float kPredictRiseDbPerSec = 90.0f;
+    static constexpr float kPredictRiseDbPerSec = 75.0f;  // more sensitive prediction
     static constexpr float kAudibleMarginDb    = 1.0f; // above the programme RMS a
                                                        // howl counts as audible
     static constexpr float kMaxSafetyDb        = 6.0f; // residual loop-gain trim
@@ -245,6 +246,15 @@ private:
         float coeffFreq  = -1.0f;
         float coeffQ     = -1.0f;
         float coeffGain  = 1.0f;
+        // Design being approached while the coefficients are smoothed. Keeping
+        // the target separate from the applied coefficients matters: committing
+        // the target too early leaves the filter permanently between two
+        // designs (audible as a detuned or shallow notch).
+        float targetFreq = -1.0f;
+        float targetQ    = -1.0f;
+        float targetGain = 1.0f;
+        bool  hasTarget  = false;
+        BiquadCoeffs targetCoeffs;
         BiquadCoeffs coeffs;
         BiquadState  state[2];
     };

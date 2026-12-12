@@ -285,7 +285,7 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
     // per host block. A deep notch therefore comes in within a few ms, but the
     // filter never jumps from unity to (say) -18 dB in one step, which is what
     // makes an instant cut audible as a click or a swallowed syllable on voice.
-    constexpr int kSubBlock = 32;
+    constexpr int kSubBlock = 16;
 
     for (int start = 0; start < numSamples; start += kSubBlock)
     {
@@ -339,13 +339,64 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
             // Redesign only when the design actually changed: a settled notch
             // keeps its coefficients, which removes both the per-sub-block trig
             // and the tiny coefficient steps that made the filter state creep.
-            if (n.coeffFreq != n.freq || n.coeffQ != n.q
-                || std::abs (n.coeffGain - n.gainDb) > 0.01f)
+            // Coefficient steps are smoothed over several sub-blocks so a
+            // retune or a depth change does not excite a metallic ring. The
+            // target stays separate until the coefficients have arrived: if the
+            // target were committed immediately, the filter would freeze part
+            // way between two designs.
+            const bool designChanged = ! n.hasTarget
+                                    || n.targetFreq != n.freq
+                                    || n.targetQ != n.q
+                                    || std::abs (n.targetGain - n.gainDb) > 0.005f;
+
+            if (designChanged)
             {
-                n.coeffs    = makePeaking (sampleRate_, (double) n.freq, (double) n.q, (double) n.gainDb);
-                n.coeffFreq = n.freq;
-                n.coeffQ    = n.q;
-                n.coeffGain = n.gainDb;
+                n.targetCoeffs = makePeaking (sampleRate_, (double) n.freq, (double) n.q, (double) n.gainDb);
+                n.targetFreq   = n.freq;
+                n.targetQ      = n.q;
+                n.targetGain   = n.gainDb;
+                n.hasTarget    = true;
+            }
+
+            if (n.hasTarget)
+            {
+                if (n.coeffFreq < 0.0f)  // first initialization: no old state to smooth from
+                {
+                    n.coeffs = n.targetCoeffs;
+                    n.coeffFreq = n.targetFreq;
+                    n.coeffQ    = n.targetQ;
+                    n.coeffGain = n.targetGain;
+                    n.hasTarget = false;
+                }
+                else
+                {
+                    constexpr float alpha = 0.3f;
+                    auto approach = [alpha] (float& current, float target)
+                    {
+                        current += alpha * (target - current);
+                    };
+
+                    approach (n.coeffs.b0, n.targetCoeffs.b0);
+                    approach (n.coeffs.b1, n.targetCoeffs.b1);
+                    approach (n.coeffs.b2, n.targetCoeffs.b2);
+                    approach (n.coeffs.a1, n.targetCoeffs.a1);
+                    approach (n.coeffs.a2, n.targetCoeffs.a2);
+
+                    const float delta = std::max ({ std::abs (n.coeffs.b0 - n.targetCoeffs.b0),
+                                                    std::abs (n.coeffs.b1 - n.targetCoeffs.b1),
+                                                    std::abs (n.coeffs.b2 - n.targetCoeffs.b2),
+                                                    std::abs (n.coeffs.a1 - n.targetCoeffs.a1),
+                                                    std::abs (n.coeffs.a2 - n.targetCoeffs.a2) });
+
+                    if (delta < 1.0e-4f)
+                    {
+                        n.coeffs    = n.targetCoeffs;
+                        n.coeffFreq = n.targetFreq;
+                        n.coeffQ    = n.targetQ;
+                        n.coeffGain = n.targetGain;
+                        n.hasTarget = false;
+                    }
+                }
             }
 
             idx[count++] = (int) (&n - notches_.data());
@@ -979,11 +1030,11 @@ void Engine::analyzeFrame() noexcept
         // that it does not keep climbing (riseRatio requires a monotone ramp,
         // not the 2 dB wobble of a vibrato peak).
         const bool predictedHit = ! musical
-                               && track.evidence >= 5.0f
-                               && track.riseRatio >= 0.75f
+                               && track.evidence >= 4.5f  // moderately reduced
+                               && track.riseRatio >= 0.72f  // slightly more lenient
                                && track.riseDbPerSec >= kPredictRiseDbPerSec
-                               && track.prominence >= params_.sensitivityDb + 6.0f
-                               && aboveProgramme >= -9.0f
+                               && track.prominence >= params_.sensitivityDb + 5.5f  // moderate threshold
+                               && aboveProgramme >= -9.5f  // slightly wider
                                && track.predictedDb >= rmsDb;
 
         const bool ready = track.evidence >= (float) attackFrames
@@ -1003,9 +1054,9 @@ void Engine::analyzeFrame() noexcept
                      && (predictedHit
                          || (track.evidence >= (float) kOnsetFrames
                              && ! musical
-                             && aboveProgramme >= -12.0f
-                             && relGrowth > 2.0f
-                             && track.prominence >= params_.sensitivityDb + 3.0f)))
+                             && aboveProgramme >= -12.5f  // slightly wider
+                             && relGrowth > 1.9f  // moderately sensitive
+                             && track.prominence >= params_.sensitivityDb + 2.5f)))  // moderate threshold
             {
                 // Onset lane: act on the trajectory, not on the finished howl.
                 // A narrow, non-harmonic peak whose level is climbing relative
@@ -1667,7 +1718,8 @@ bool Engine::applyCommands() noexcept
                     n.pinned   = true;
                     n.manual   = true;
                     n.boostDb  = 0.0f;
-                    n.coeffFreq = -1.0f;
+                    // Do not reset coeffFreq: the drag path relies on the
+                    // coefficient smoothing rather than jumping on every move.
                     break;
                 }
                 break;
