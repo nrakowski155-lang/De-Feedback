@@ -284,7 +284,7 @@ Positiv-Label-Prüfung. Damit ist `training/synthesize.py` nicht nur syntaktisch
 abgesichert. Das VST3 wird zusätzlich mit **pluginval** (Stufe 5, ohne
 GUI-Tests) auf Lifecycle, Zustand, Parameter und Audio geprüft; ein Fehlschlag
 bricht den Lauf ab. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
-72 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
+121 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
 fünf Release-Assets stimmen mit `SHA256SUMS` überein.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
@@ -530,7 +530,7 @@ Geprüft werden unter anderem:
   Frequenz und die volle Tiefe (−24 dB gemessen), statt dazwischen zu frieren
 * Reset entfernt alle Notches
 
-Aktueller Stand: **72 Checks, 0 Fehler**.
+Aktueller Stand: **121 Checks, 0 Fehler**.
 
 ---
 

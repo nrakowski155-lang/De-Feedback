@@ -113,7 +113,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout DeFeedbackAudioProcessor::cr
     std::vector<std::unique_ptr<RangedAudioParameter>> params;
 
     params.push_back (std::make_unique<AudioParameterChoice> (
-        ParameterID { "mode", 1 }, "Mode", StringArray { "Off", "Hunt", "Dynamic" }, 1));
+        ParameterID { "mode", 1 }, "Mode",
+        StringArray { "Off", "Hunt", "Dynamic", "Analyze", "Manual" }, 1));
 
     params.push_back (std::make_unique<AudioParameterFloat> (
         ParameterID { "sensitivity", 1 }, "Sensitivity",

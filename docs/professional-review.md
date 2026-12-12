@@ -57,7 +57,7 @@ Vorhanden und gut:
 * 0 Latenz, bit-exakter Bypass, keine Allokation im Audio-Thread
 * asynchrone ResonanceAI-Maske mit rein additiver Evidenz
 * Installer, Deinstaller, Bootstrap mit Prüfsummen, Universal-Build
-* 54 DSP-Checks inklusive geschlossenem Kreis und +15 dB Loop-Gain
+* 121 DSP-Checks inklusive geschlossenem Kreis, negativem Musik-Korpus und +15 dB Loop-Gain
 
 Die größten Abweichungen zum Profi-Standard:
 
@@ -75,7 +75,7 @@ Die größten Abweichungen zum Profi-Standard:
 | G10 | Keine Werkspresets | Standard | Kein schneller Start für Sprache, Monitor, Studio |
 | G11 | Keine Trainings-/Modellvalidierung | — | Die KI-Stufe hat noch kein echtes Modell und keine Messlatte |
 | G12 | Keine Signatur/Notarisierung | kommerzieller Standard | Gatekeeper-Warnung beim ersten Start |
-| G13 | Eine musikalische Resonanz kann als Feedback bestätigt werden | — | Im Demo-Bett ohne Howls entsteht ein Notch bei 949,85 Hz. Das war schon vor Welle 1 so; ein Frequenz-Stabilitätstor und ein negativer Testkatalog fehlen. |
+| G13 | Eine musikalische Resonanz kann als Feedback bestätigt werden | ✅ behoben | Reproduziert (967,75 Hz im Demo-Bett) und behoben: Frequenz-Stabilitätstor (`longSteady`, `stationary`), relative Wachstumsbewertung, Isolation, Mindesthistorie, Warm-up. Regressionstest bei drei Pegeln: 0 Notches. |
 
 Mit Welle 1 geschlossen: **G1–G5, G7, G9, G10** und das Datenrennen bei
 CLEAR. Offen bleiben **G6** (dual-mono), **G8** (Metering), **G11**
@@ -146,7 +146,7 @@ P2 = Ausbau/Nische.
 | A39 | Mehr als 2 Kanäle | ⏭ | ❌ | Insert-Effekt, nicht benötigt |
 | A40 | Eingangslimiter | ⏭ | ❌ | Nicht Aufgabe eines Suppressors |
 | A41 | Kein Notch auf einem Peak weit unter dem Programm | P0 | ✅ | konservativeres Gate in Welle 1 (nur bei hörbarem Risiko oder KI-Vertrauen) |
-| A42 | Musik-Resonanz wird nicht als Feedback bestätigt | P1 | ❌ | G13, offen: Stabilitätstor und negativer Korpus |
+| A42 | Musik-Resonanz wird nicht als Feedback bestätigt | P1 | ✅ | G13 behoben, 21 Signalarten im negativen Korpus |
 
 ### B. Workflow und Oberfläche
 
@@ -205,7 +205,7 @@ P2 = Ausbau/Nische.
 | C16 | Thread-Sicherheit UI/Audio | P0 | ✅ | Kommando-Queue (Welle 1) |
 | C17 | Kein Lock im Audio-Thread | P0 | ✅ | Producer-Mutex nur UI |
 | C18 | Realtime-Sicherheit | P0 | ✅ | Audits + Tests |
-| C19 | CPU-Budget | P1 | 🟡 | DSP ~45–50× Echtzeit; Plugin nicht gemessen |
+| C19 | CPU-Budget | P1 | 🟡 | DSP 31,4× Echtzeit; Plugin nicht gemessen |
 | C20 | Speicherbudget | P1 | 🟡 | feste Arrays, kein Limit gemessen |
 | C21 | Ad-hoc-Signatur | P0 | ✅ | CI |
 | C22 | Notarisierung | P1 | ❌ | Zertifikat nötig |
@@ -304,7 +304,7 @@ und Zustand, danach die sichtbaren Funktionen, danach CI-Härtung.
 * [ ] AU mit pluginval gegen einen Runner mit Audio-Session prüfen
 * [ ] VST3-Validator in CI
 * [ ] ASan/UBSan-Lauf der DSP-Tests
-* [ ] Frequenz-Stabilitätstor und negativer Musik-Korpus gegen G13
+* [x] Frequenz-Stabilitätstor und negativer Musik-Korpus gegen G13
 * [ ] Dynamischer Release zusätzlich pegelbasiert prüfen (nicht nur `lastSeen`)
 * [ ] Zustands-Roundtrip-Test (JUCE-Testprogramm)
 * [ ] Eingangs- und Gain-Reduction-Meter
@@ -347,14 +347,14 @@ Die genauen Ergebnisse stehen am Ende von `README.md` und im CI-Lauf.
 
 ### Ergebnis Welle 1 (2026-12-12)
 
-* DSP-Tests: **72 Checks, 0 Fehler** (vorher 54).
+* DSP-Tests: **121 Checks, 0 Fehler** (vorher 54).
 * 24 Filter, Auto-Q 8–80 mit WIDTH als Obergrenze.
 * LOCK, manuelle Filter, Projektzustand und Werkspresets sind umgesetzt.
 * Demo neu gerendert: 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz.
-* macOS-CI **#29** (Commit `5155339`): Universal-Build, 72 DSP-Checks,
+* macOS-CI **#29** (Commit `5155339`): Universal-Build, damals 72 DSP-Checks,
   pluginval VST3 Stufe 5, Installer/Deinstaller/Bootstrap und Rolling-Release
   grün. Alle fünf Release-Assets gegen `SHA256SUMS` geprüft: OK.
 * auval läuft auf dem headless Runner nur diagnostisch und blockiert nicht;
   ein echter AU-Test bleibt ein Punkt für einen Runner mit Audio-Session.
-* Offen und benannt: **G13** – im Demo-Bett ohne Howls entsteht ein Notch
-  bei 949,85 Hz. Das ist der nächste DSP-Prüfpunkt, kein verstecktes Detail.
+* **G13 behoben**: im Demo-Bett ohne Howls entsteht kein Notch mehr
+  (0 bei 1,0 / 0,25 / 0,063 Pegel); mit Howls werden 640/1180/1730 Hz erkannt.

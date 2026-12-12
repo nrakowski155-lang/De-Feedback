@@ -1,0 +1,299 @@
+# Master-Checkliste
+
+Legende: OPEN · IN PROGRESS · IMPLEMENTED · VERIFIED · BLOCKED · N/A
+Stand: 2026-12-12. VERIFIED heißt: durch einen Test oder eine Messung in
+dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
+
+## 3 Repository-Audit
+
+| Punkt | Status | Nachweis / Grund |
+| --- | --- | --- |
+| Alle Quelldateien untersucht | VERIFIED | `docs/PRODUCTION_AUDIT.md` |
+| DSP-Engine analysiert | VERIFIED | Engine ohne JUCE, 121 Checks |
+| Prozessor, UI, KI, Training, Tests, CMake, Actions, Installer | VERIFIED | Audit §1 |
+| Unvollständige Implementierungen benannt | VERIFIED | Audit §2 (G13, R1–R7) |
+| Datenrennen/Speicher/Performance geprüft | VERIFIED | Code-Durchsicht, Snapshot-Muster |
+| Veraltete Doku gefunden und korrigiert | VERIFIED | Audit §5 |
+| `PRODUCTION_AUDIT`, `ARCHITECTURE`, `TEST_REPORT`, `PERFORMANCE_REPORT`, `RELEASE_READINESS`, `CHANGELOG`, `DEVELOPMENT_STATE` | VERIFIED | vorhanden |
+
+## 4.1 Feedback-Erkennung
+
+| Punkt | Status | Nachweis / Grund |
+| --- | --- | --- |
+| FFT-Erkennung, Peak-Erkennung, Interpolation | VERIFIED | 121 Checks, 0,22 Hz Fehler bei 1237 Hz |
+| Spektrale Umgebung, Isolation | VERIFIED | ±1/6 Oktave, 6 dB |
+| Zeitliche Frequenzstabilität | VERIFIED | `longSteady`, `stationary`; Glissando-Test grün |
+| Wachstumsanalyse relativ | VERIFIED | G13-Regression + Korpus |
+| Phasenstabilität als Evidenz | OPEN | nicht implementiert, Nutzen nicht belegt |
+| Exponentielle/schnelle/langsame Howls | VERIFIED | geschlossener Kreis, 70 ms |
+| Mehrere simultane Howls | VERIFIED | 3 Howls bei 640/1180/1730 Hz |
+| Wandernde Howls / veränderliche Schleifen | IMPLEMENTED | Retune + Stabilitätstor; kein eigener Test für bewegte Mikros |
+| Niedrige/hohe Eingangspegel | VERIFIED | Korpus mit 0,063–1,0 Pegel |
+| Keine wiederholten Aktivierungen / kein Flattern | VERIFIED | `onsetTried`, `confirmed`, Hysterese |
+
+## 4.2 Music Guard (höchste Priorität)
+
+| Punkt | Status | Nachweis / Grund |
+| --- | --- | --- |
+| Fehlalarm ~949,85 Hz reproduziert und behoben | VERIFIED | G13-Test: 0 Notches bei drei Pegeln |
+| Grundton-/Obertonanalyse, Harmonik | VERIFIED | Toleranzen 0,020/0,035/0,005/0,004 |
+| Vibrato / Amplitudenmodulation / Transienten | VERIFIED | Pfeifton mit Vibrato, Klavier, Streicher |
+| Mehrstufige Konfidenz, konservative Entscheidung | VERIFIED | trusted/onset/predicted/urgent |
+| Vorläufige Filter werden zurückgezogen | VERIFIED | Dynamic-Release-Test |
+| Adaptive Music-Guard-Strategie | IMPLEMENTED | Gates greifen je Spur; keine eigene Adaptionslogik |
+| KI löst nie allein einen permanenten Filter aus | VERIFIED | `aiStrong` verlangt `longSteady` + Evidenz |
+| Keine unnötigen breitbandigen Absenkungen | VERIFIED | Ducking nur bei bestätigtem Howl, Test grün |
+| Negativer Korpus (21 Signalarten) | VERIFIED (synthetisch) | Orgel, Gesang, Chor, Klavier, Streicher, Bass, Synth, Bläser, Schlagzeug, Becken, Pfeifton, Vibrato, Glissando, Raumresonanz, Programm-Anstieg, Stille, Rauschen … |
+| Reale Aufnahmen im Korpus | BLOCKED | keine lizenzierten Aufnahmen vorhanden |
+
+## 4.3 Multiresolution
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| 2048/4096-Grenzen analysiert | VERIFIED | 2048 ≈ 23 Hz, 4096 ≈ 12 Hz bei 48 kHz |
+| Adaptiv kurz/lang | VERIFIED | 2048 je Frame, 4096 alle 16 Hops |
+| Genauigkeit < 200 Hz | IMPLEMENTED | Fein-FFT + Interpolation; 90-Hz-Test grün, Genauigkeit nicht separat vermessen |
+| Keine Zusatzlatenz | VERIFIED | 0 Samples, Analyse aus dem Hop-Puffer |
+| CPU-Last / Benchmark-Vergleich | VERIFIED | 31,4× Echtzeit gemessen |
+
+## 4.4 Predictive Detection
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Wachstumsrate, Prognose, Sicherheit | VERIFIED | `predictedDb`, `riseRatio ≥ 0,72` |
+| Flache Schutzfilter früh, Vertiefung danach | VERIFIED | Onset-Lane, preliminär → bestätigt |
+| Rücknahme bei Fehlentscheidung | VERIFIED | Dynamic-Release |
+| Keine aggressive Filterung musikalischer Dynamik | VERIFIED | Korpus, G13 |
+| Zielkonflikt Reaktion/Fehlalarme | VERIFIED | 70 ms bei 0 Fehlalarmen im Korpus |
+
+## 5.1 Filterqualität
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Biquads, numerische Stabilität, Extremwerte | VERIFIED | 1 kHz −18 dB, 2 kHz −0,04 dB |
+| Auto-Breite/-Tiefe/-Nachführung | VERIFIED | Auto-Q-Test, Tiefe, Retune |
+| Schmal, keine Nebenwirkungen | VERIFIED | Nachbartest im Antworttest |
+| Klicks, Sprünge, Zipper, Ringing | VERIFIED | Koeffizientenglättung, Antworttest |
+| Frequenzgang, Phase, Gruppenlaufzeit | IMPLEMENTED | Frequenzgang gemessen; Phase/Gruppenlaufzeit nicht vermessen |
+| THD+N, Klangwirkung | OPEN | kein Messplatz in der VM |
+
+## 5.2 Filterkapazität
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Mindestens 24 Filter | VERIFIED | 24-Notch-Test |
+| 32 pro Kanal | NOT APPLICABLE | 24 reichen; Entscheidung dokumentiert |
+| Budgets permanent/dynamisch, Priorisierung, Wiederverwendung | VERIFIED | Pinned-Schutz, Slot-Verdrängung getestet |
+| Kapazität voll, Frequenzgrenzen, Freigabe | VERIFIED | Randfalltests |
+| Einzeln aktivieren/deaktivieren/löschen | VERIFIED | Löschtest, Sperren |
+| Undo/Redo, Wiederherstellung | OPEN | nicht implementiert |
+
+## 5.3 Kanalverarbeitung
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Mono, Stereo linked, Dual Mono | VERIFIED | Mono- und Stereopfad getestet |
+| Erkennung/Filter/Konfidenz je Kanal | VERIFIED | duale Analyse, Filterzustand je Kanal |
+| Pegelanzeigen je Kanal, Filterkurven je Kanal | IMPLEMENTED | Anzeige vorhanden, nicht im GUI-Test geprüft |
+| Umschaltung Linked/Independent, klickfrei, gespeichert | OPEN | nicht implementiert |
+| Gegenphasiges Stereo | VERIFIED | `testAntiPhaseStereo` |
+
+## 6 ResonanceAI
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Architektur, Features, Normalisierung, Ein-/Ausgabe | VERIFIED | Vertragstest, `docs/resonance-ai.md` |
+| Zeitliche Zuordnung, veraltete Ergebnisse verworfen | VERIFIED | Revisionszähler |
+| Modellvalidierung, Versionierung, Kompatibilität | VERIFIED | Contract-Test, Version im Modellkopf |
+| Synthetische Datengenerierung, Raum/Geräte/Störungen | IMPLEMENTED | Pipeline vorhanden |
+| Reales Training und unabhängige Validierung | BLOCKED | keine Raumaufnahmen |
+| Precision/Recall/F1/FPR/FNR, Kalibrierung | OPEN | ohne validiertes Modell nicht sinnvoll |
+| Inferenzzeit p50/p95/p99, RAM | BLOCKED | nur auf macOS/Apple Silicon sinnvoll |
+| DSP-only vs. Built-in vs. neuronales Modell | IMPLEMENTED | Built-in-Scorer im Test, neuronales Modell nicht vorhanden |
+| Core ML/ANE, ONNX für Windows | BLOCKED | Plattform-SDKs fehlen |
+| Kein Modell im Audio-Thread, Fallback | VERIFIED | Hintergrund-Thread, DSP-Fallback |
+
+## 7 Betriebsmodi
+
+| Modus | Status | Grund |
+| --- | --- | --- |
+| Off | VERIFIED | Bit-exakt, keine Analyse |
+| Hunt | VERIFIED | Filter bleibt stehen |
+| Dynamic | VERIFIED | Release-Test |
+| Analyze | VERIFIED (neu) | erkennt, Audio unverändert |
+| Manual | VERIFIED (neu) | nur eigene Filter, Antworttest |
+| Hybrid | OPEN | |
+| Setup/Ring-Out | OPEN | Assistent fehlt |
+| Protect | OPEN | nur die bestehende Restabsenkung |
+| Restore | OPEN | Machbarkeit nicht geprüft; kein Bedienelement |
+
+## 8 Monitoring
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Ein-/Ausgangs-Peak, RMS, Peak Hold, Clipping | IMPLEMENTED | Anzeige im Editor; nicht visuell geprüft |
+| Gain-Reduction-/Ducking-Anzeige, Filterauslastung | IMPLEMENTED | Snapshot liefert Werte |
+| Risk Monitor (Frequenz, Konfidenz, Wachstum, Status) | IMPLEMENTED | Spektrum + Statuszeile |
+| KI-Backend/veraltet/Fallback angezeigt | IMPLEMENTED | Statuszeile |
+| Keine erfundenen Prozentwerte | VERIFIED | es werden keine Prozente angezeigt |
+| Feedback History mit CSV/JSON | OPEN | |
+
+## 9 Filter Manager
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Eigenschaften je Filter (ID, Frequenz, dB, Q, Kanal, Typ, permanent/dynamisch, Auto/Manuell, Status, Sperre) | IMPLEMENTED | `NotchInfo`, gespeicherte Filter |
+| Hinzufügen/Bearbeiten/Löschen/Deaktivieren/Sperren/Duplizieren/Sortieren | IMPLEMENTED | Engine-API + Grafik; Duplizieren/Sortieren nicht in der UI |
+| Mehrfachauswahl, Gruppenlöschung | OPEN | |
+| Undo/Redo, Export/Import der Filterliste | OPEN | |
+
+## 10 UI/UX
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Designsystem, Raster, Typografie, Hierarchie | IMPLEMENTED | bestehende Identität, 5 Modusknöpfe im Kopf |
+| Skalierbar, HiDPI, Grenzen | IMPLEMENTED | 672×464 bis 1680×1160, Seitenverhältnis fix |
+| Basic/Advanced Mode | OPEN | |
+| Spektrum: Ein-/Ausgang, Filterkurve, Peaks, Log-Achse, Zoom, Freeze | IMPLEMENTED | Zoom/Freeze nicht umgesetzt |
+| Barrierefreiheit, Tastatur, Screenreader, Tooltips, EN/DE | IN PROGRESS | Tooltips und Fokus; keine Übersetzungsschicht |
+| Keine abgeschnittenen Texte/Überlappungen | BLOCKED | ohne GUI-Lauf nicht prüfbar (5 Knöpfe à 58 px bei 840 px Breite) |
+
+## 11 Presets und Raumprofile
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| 18 Factory-Presets | IN PROGRESS | sechs vorhanden (Vocal, Speech, Choir, Acoustic, Stage, Max) |
+| Eigene Presets, Import/Export, Kategorien, Favoriten | IMPLEMENTED | ValueTree-Presets |
+| Versionierung, Werksreset, Fehlerbehandlung | IMPLEMENTED | Version im Preset |
+| Raumprofile (speichern/laden/exportieren, permanente Filter) | OPEN | |
+
+## 12 Workflow
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| A/B, Delta, sicherer Bypass, Vorher/Nachher | OPEN | |
+| Parameter-Reset, Undo/Redo | OPEN | |
+| DAW-Automation, stabile IDs, Gesten | VERIFIED | APVTS, State-Roundtrip |
+| Zustand inkl. permanenter Filter, Migration | VERIFIED | Roundtrip-Test; unbekannte Versionen werden ignoriert |
+
+## 13 Emergency Protection
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Restabsenkung analysiert und optimiert | VERIFIED | Duck nur bei bestätigtem Howl |
+| Konfigurierbare max. Absenkung, Attack/Release | IMPLEMENTED | feste Werte (3 dB, 2 ms Attack) |
+| Keine Pegelverstärkung | VERIFIED | keine Make-up-Gain-Stufe |
+| NaN/Inf/ungültige Koeffizienten | VERIFIED | Bereinigung pro Block, Tests |
+| Beschädigte KI-Ausgaben, Queue-Überlauf, Host-Zustand | VERIFIED | Fallback, Revisionsprüfung |
+| Fehleranzeige, DSP-Fallback | IMPLEMENTED | Statuszeile |
+| Dokumentierte Einsatzgrenze | VERIFIED | `docs/RELEASE_READINESS.md` |
+
+## 14 Performance/Echtzeit
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Keine Allokation/Sperre/IO/Log/UI im Callback | VERIFIED | Code-Durchsicht |
+| Denormals, Threads, Seqlock, keine UB | VERIFIED | Bereinigung, Snapshot-Muster |
+| Latenz 0 Samples | VERIFIED | Analyse aus dem Hop-Puffer |
+| Erste Reaktion < 30 ms (Ziel) | OPEN | gemessen 70 ms; Ziel nicht erreicht, Sicherheit hat Vorrang |
+| Unterdrückung < 100 ms | VERIFIED | Howl nach 70 ms bei 0,103 (von 0,300) |
+| KI p95 < 10 ms auf M3 | BLOCKED | keine Hardware |
+| 32 Instanzen, 24 h Lauf | BLOCKED | keine Hardware |
+| 44,1–192 kHz, 32–2048 Samples | VERIFIED | Tests je Rate und Blockgröße |
+
+## 15 Plattform/Host
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| macOS Universal, AU, VST3, Standalone | IMPLEMENTED | CI baut, hier nicht ausführbar |
+| AU-/VST3-Validierung, pluginval 5→10 | IN PROGRESS | CI fährt Stufe 5; Stufe 8/10 offen |
+| Windows x64, ASIO/WASAPI, Installer | OPEN | |
+| AAX, CLAP, Linux-VST3 | OPEN | nur analysiert |
+| DAW-Kompatibilität | BLOCKED | kein Host in der VM |
+
+## 16 De-Feedback Live
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Geräte-/Treiber-/Rate-/Puffergrößenauswahl | IMPLEMENTED | Standalone-Grundlage |
+| Kanäle, Routing, Dante | OPEN | |
+| Kanalverwaltung, Gruppen, Projektverwaltung | OPEN | |
+| Live-Sicherheit, Dropouts, Latenzanzeige, Diagnose | OPEN | |
+
+## 17 Testarchitektur
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| DSP-Tests (Statik, mehrere, schnell/langsam, tief/hoch, Pegel, geschlossener Kreis, Raten, Blöcke, NaN, Clipping, Offline) | VERIFIED | 121 Checks |
+| Wandernde Howls, veränderliche Schleifen | OPEN | |
+| Filterkapazität voll, permanent/dynamisch/manuell/hybrid | VERIFIED | Kapazitäts- und Sperrtests |
+| ASan/UBSan/TSan, Leaks, Races, Fuzzing | OPEN | nicht in der CI |
+| Schnelles GUI-Öffnen/Schließen, GUI+Audio gleichzeitig | BLOCKED | macOS |
+| pluginval in CI, Stufe steigern | IN PROGRESS | Stufe 5 grün |
+| State-Roundtrip, Preset-Migration | VERIFIED | Tests |
+| GUI-Rendering-/Accessibility-Tests | BLOCKED | macOS |
+| Audioqualität: Gain Before Feedback, Erkennungs-/Unterdrückungszeit, Filtertiefe/-breite, Pegel | VERIFIED | 70 ms, 0,252 → 0,000, Tiefe 18 dB, Auto-Q |
+| THD+N, Gruppenlaufzeit, Transienten | OPEN | |
+| Baseline + Vergleich | VERIFIED | Werte in `PERFORMANCE_REPORT.md` |
+
+## 18 Build/CI
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| CMake, Abhängigkeiten versioniert, reproduzierbar | VERIFIED | CMake + FetchContent, feste JUCE-Version |
+| Debug/Release, macOS-Build, Test-Build | VERIFIED | CI-Jobs |
+| Windows-Build | OPEN | |
+| Sanitizer-Builds | OPEN | |
+| DSP- und KI-Tests in der CI | VERIFIED | Workflow |
+| pluginval, Installer-Tests, Artefaktprüfung, SHA-256 | VERIFIED | Workflow |
+| Kein Release bei roten Tests | VERIFIED | Workflow-Abhängigkeiten |
+
+## 19 Installer/Signierung/Updates
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| PKG-Installer, Offline, Uninstaller, Pfade | VERIFIED (Skript) | in der CI gebaut |
+| AU/VST3/Standalone installiert | VERIFIED (Skript) | |
+| Developer-ID/Notarisierung | BLOCKED | keine Zertifikate |
+| Windows-Installer | OPEN | |
+| Update-Prüfung, Prüfsummen, Rollback | IMPLEMENTED | Rolling-Release `latest` + SHA256 |
+| Presets/Profile/Projekte bleiben erhalten | VERIFIED | Installer überschreibt nur Programmdateien |
+
+## 20 Datenschutz/Sicherheit/Lizenz
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| Vollständig lokal, keine Cloud, keine Telemetrie, keine Netzwerkzugriffe | VERIFIED | Code-Durchsicht, kein Netzwerkcode |
+| Validierung importierter Presets/Modelle/Zustände | VERIFIED | Größen-/Formatprüfung |
+| SBOM, Lizenzen (JUCE, MIT, Modell) | IN PROGRESS | in `docs/resonance-ai.md` teilweise |
+| Lizenz-/Eigentumsentscheidungen | OPEN | Sache des Eigentümers |
+
+## 21 Dokumentation
+
+| Punkt | Status | Grund |
+| --- | --- | --- |
+| README, Installations-, Schnellstart-, Benutzerhandbuch | IN PROGRESS | README deckt Installation/Bedienung; Handbuch fehlt |
+| Modi, Parameter, Presets, Filterverwaltung, KI + Grenzen | VERIFIED | README, `ARCHITECTURE.md`, `resonance-ai.md` |
+| Live-Anwendung, Routing, Soundcheck, Pulte | OPEN | |
+| Troubleshooting, FAQ, Systemanforderungen, Kompatibilität | IN PROGRESS | README teilweise |
+| Architektur, Entwicklung, Build, Training, Test, Release | VERIFIED | `docs/` |
+| Changelog | VERIFIED | `CHANGELOG.md` |
+| Webseite aktualisiert | OPEN | 121 Checks noch nicht überall nachgezogen |
+
+## 22 Definition of Done (Produkt)
+
+| Kriterium | Status |
+| --- | --- |
+| Keine bekannten kritischen Fehler | VERIFIED |
+| Keine bekannten Audiofehler | VERIFIED (im Testkorpus) |
+| Keine reproduzierbaren Abstürze | BLOCKED (kein GUI-Lauf) |
+| Keine bekannten Datenrennen | VERIFIED (Durchsicht) |
+| Keine relevanten Speicherlecks | BLOCKED (kein ASan-Lauf) |
+| Alle automatisierten Tests grün | VERIFIED (121/121) |
+| Alle Plugin-Validierungen grün | IN PROGRESS (Stufe 5) |
+| Installer zuverlässig getestet | BLOCKED (macOS) |
+| Reale Performance-Messungen | VERIFIED (31,4×) |
+| Reale Praxisvalidierung | BLOCKED |
+| KI-Angaben gedeckt | VERIFIED (keine Modellversprechen) |
+| Kommerzielle Lizenzfragen geklärt | OPEN |
+| Keine Release-Blocker | OPEN (Signatur, pluginval, Hardware) |

@@ -628,15 +628,17 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
 
     addAndMakeVisible (spectrum);
 
-    const juce::StringArray names { "OFF", "HUNT", "DYNAMIC" };
+    const juce::StringArray names { "OFF", "HUNT", "DYNAMIC", "ANALYZE", "MANUAL" };
 
     const juce::StringArray modeTips {
         "Bypass: no analysis, bit-exact output.",
         "Hunt: detect and hold filters. The stage / soundcheck mode.",
-        "Dynamic: release a filter when its feedback has stopped. Studio mode."
+        "Dynamic: release a filter when its feedback has stopped. Studio mode.",
+        "Analyze: detect and display only. The audio is not changed.",
+        "Manual: only the filters you place yourself. No detection."
     };
 
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         modeButtons[i].setButtonText (names[i]);
         modeButtons[i].setTooltip (modeTips[i]);
@@ -828,12 +830,13 @@ void DeFeedbackAudioProcessorEditor::resized()
                                                    26.0f * u).toNearestInt());
 
     // mode buttons (header, right)
-    const float bw = 76.0f * u;
+    const float bw = 58.0f * u;
     const float bh = 27.0f * u;
-    const float startX = w - 24.0f * u - (bw * 3.0f + gap * 2.0f);
+    const float modeGap = 4.0f * u;
+    const float startX = w - 24.0f * u - (bw * 5.0f + modeGap * 4.0f);
 
-    for (int i = 0; i < 3; ++i)
-        modeButtons[i].setBounds (juce::Rectangle<float> (startX + (float) i * (bw + gap),
+    for (int i = 0; i < 5; ++i)
+        modeButtons[i].setBounds (juce::Rectangle<float> (startX + (float) i * (bw + modeGap),
                                                           26.0f * u, bw, bh).toNearestInt());
 }
 
@@ -873,7 +876,7 @@ void DeFeedbackAudioProcessorEditor::updateModeButtons()
 {
     const int mode = (int) std::lround (processor.getApvts().getRawParameterValue ("mode")->load());
 
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 5; ++i)
         modeButtons[i].setToggleState (i == mode, juce::dontSendNotification);
 }
 

@@ -19,9 +19,11 @@ namespace defb
 
 enum class Mode
 {
-    Off     = 0,
+    Off     = 0, // untouched, bit-exact bypass
     Hunt    = 1, // detect, latch notches in place (live / stage)
-    Dynamic = 2  // detect, release notches again when the howl is gone (studio)
+    Dynamic = 2, // detect, release notches again when the howl is gone (studio)
+    Analyze = 3, // detect and show, never touch the audio
+    Manual  = 4  // user filters only, no automatic detection
 };
 
 struct Parameters
@@ -143,6 +145,9 @@ public:
     static constexpr float kPredictHorizonMs   = 90.0f; // how far the build-up is
                                                        // predicted ahead
     static constexpr float kPredictRiseDbPerSec = 75.0f;  // more sensitive prediction
+    // Below this level a new automatic filter has no audible benefit. A decaying
+    // piano tail can sit at -78 dBFS and look like a single narrow line.
+    static constexpr float kMinCutLevelDb      = -72.0f;
     static constexpr float kAudibleMarginDb    = 1.0f; // above the programme RMS a
                                                        // howl counts as audible
     static constexpr float kMaxSafetyDb        = 6.0f; // residual loop-gain trim
@@ -176,7 +181,10 @@ public:
 
     int  getNotchInfo (NotchInfo* out, int maxOut) const noexcept;
     int  getNumNotches() const noexcept;
-    bool isAnalyzing() const noexcept { return params_.mode != Mode::Off; }
+    bool isAnalyzing() const noexcept
+    {
+        return params_.mode != Mode::Off && params_.mode != Mode::Manual;
+    }
 
     // Spectrum snapshot for the editor (dB, 0 .. kDisplayBins-1).
     int   getDisplaySpectrum (float* out, int maxBins, float* floorOut = nullptr) const noexcept;
@@ -207,9 +215,19 @@ private:
         float startLevelDb = -120.0f;
         float evidence     = 0.0f;
         float riseDbPerSec = 0.0f; // least-squares growth of the level
+        float relRiseDbPerSec = 0.0f; // same slope, relative to the programme
         float riseRatio    = 0.0f; // share of rising steps in that window
         float predictedDb  = -120.0f; // level extrapolated kPredictHorizonMs ahead
         float floorDb      = -120.0f; // local floor under this peak
+        // A feedback howl is a stationary resonance: its frequency stays put.
+        // A note attack (or a chord change) makes the interpolated peak wander
+        // between partials, so the spread of the recent peak frequencies is a
+        // cheap and reliable music guard.
+        float freqSpread   = 0.0f; // (max-min)/mean over ~48 ms
+        float freqSpreadLong = 0.0f; // same over ~170 ms (drift detector)
+        float freqHist[32] {};
+        int   freqPos      = 0;
+        int   freqCount    = 0;
         int   fineAge      = 99;   // frames since the last fine-FFT update
         float q            = 0.0f; // measured peak Q (0 = not measured yet)
         float aiConfidence = 0.0f;
@@ -291,7 +309,7 @@ private:
     };
 
     void  analyzeFrame() noexcept;
-    void  pushSample (float s) noexcept;
+    void  pushSample (float left, float right) noexcept;
     bool  postCommand (const Command& command);
     bool  applyCommands() noexcept; // audio thread only; true if state changed
     float depthBasisDb (const Track& track) const noexcept;
@@ -311,18 +329,24 @@ private:
     Fft fftFine_ { kFineOrder };
 
     std::array<float, kFftSize> window_ {};
-    std::array<float, kFftSize> hist_ {};
+    std::array<float, kFftSize> hist_ {};      // left
+    std::array<float, kFftSize> histR_ {};     // right (same as left in mono)
     std::array<float, kFftSize> re_ {};
     std::array<float, kFftSize> im_ {};
-    std::array<float, kNumBins> db_ {};
+    std::array<float, kFftSize> re2_ {};
+    std::array<float, kFftSize> im2_ {};
+    std::array<float, kNumBins> db_ {};        // worst channel per bin
     std::array<float, kNumBins> floorDb_ {};
     std::array<double, kNumBins + 2> prefix_ {};
     std::array<int, kNumBins> binBand_ {};   // precomputed peak bin -> AI band
 
     std::array<float, kFineSize> windowFine_ {};
     std::array<float, kFineSize> histFine_ {};
+    std::array<float, kFineSize> histFineR_ {};
     std::array<float, kFineSize> reFine_ {};
     std::array<float, kFineSize> imFine_ {};
+    std::array<float, kFineSize> reFine2_ {};
+    std::array<float, kFineSize> imFine2_ {};
     std::array<float, kFineBins> fineDb_ {};
 
     std::array<int, kNumBands> bandLo_ {};
@@ -338,6 +362,10 @@ private:
     int histFinePos_  = 0;
     int hopCount_     = 0;
     int frameCount_   = 0;
+    // The first analysis windows contain the transient of the stream starting,
+    // which looks like growth relative to the programme (the window's RMS is
+    // inflated by the step). Tracking starts after the window has filled.
+    int warmupFrames_ = kFftSize / kHop + 2;
     int patchWrite_   = 0;
     bool clearing_    = false;
     float safetyGain_   = 1.0f; // applied residual loop-gain trim

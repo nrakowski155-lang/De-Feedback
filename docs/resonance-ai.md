@@ -10,7 +10,7 @@ diesem Workspace reproduzierbar waren.
 | Bereich | Status |
 |---|---|
 | AU/VST3-Plugin (JUCE 8.0.9, C++20, Logic) | implementiert, macOS-Build in CI |
-| DSP-Engine (Dual-FFT, 24 Notches, Auto-Q, adaptive Tiefe) | implementiert, **72 Checks grün** |
+| DSP-Engine (Dual-FFT, 24 Notches, Auto-Q, adaptive Tiefe) | implementiert, **121 Checks grün** |
 | AI-Vertrag (64 × 256 Patch, Bandmaske, Lock-free-Queue) | implementiert, **getestet** |
 | Built-in-Maskenmodell (Fallback ohne Core ML) | implementiert, **getestet** |
 | Core-ML-Bridge (FP16, CPU/NE/All, Warm-up, Fallback) | implementiert, **nicht kompiliert** (macOS-only) |
@@ -75,7 +75,7 @@ Der Audio-Thread:
 
 | Messung | Wert |
 |---|---|
-| DSP-Tests | 72 Checks, 0 Fehler |
+| DSP-Tests | 121 Checks, 0 Fehler |
 | Frequenzgenauigkeit (4096-FFT) | 0,22 Hz bei 1237,4 Hz, Q 80 |
 | Demo-Absenkung (Depth 18, Auto-Q, WIDTH 16) | 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz |
 | Demo-Notch-Frequenzen | 639,54 / 1180,13 / 1729,75 Hz (dazu eine Resonanz bei 904,51 Hz) |

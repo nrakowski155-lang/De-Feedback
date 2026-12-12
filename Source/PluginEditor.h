@@ -117,7 +117,7 @@ private:
     SpectrumDisplay spectrum;
 
     std::vector<std::unique_ptr<Knob>> knobs;
-    juce::TextButton modeButtons[3];
+    juce::TextButton modeButtons[5];
     juce::TextButton guardButton { "MUSIC GUARD" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> guardAttachment;
     juce::TextButton aiButton { "AI" };
