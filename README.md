@@ -387,8 +387,9 @@ Im letzten Abschnitt gemessen: **12,6 dB** bei 640 Hz, **18,7 dB** bei 1180 Hz,
 **18,1 dB** bei 1730 Hz. Die Engine setzt die Notches auf 639,5 / 1180,1 /
 1729,8 Hz (Auto-Q 16 bei WIDTH 16) und zusätzlich einen auf 904,5 Hz. Die ersten
 Sekunden des nassen Teils zeigen bewusst den Hunt-Vorgang, bis die Notches
-greifen. Der zusätzliche 904,5-Hz-Notch ist als offener DSP-Prüfpunkt in
-[docs/professional-review.md](docs/professional-review.md) (G13) benannt.
+greifen. **Diese WAV-Datei ist eine historische Aufnahme vor dem G13-Fix:**
+der 904,5-Hz-Notch war der Fehlalarm. Der aktuelle Build setzt ihn nicht mehr
+(Regressionstest: 0 Notches bei drei Pegeln).
 
 Neu rendern:
 
