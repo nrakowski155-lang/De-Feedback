@@ -63,9 +63,11 @@ Enthalten sind unter anderem:
 
 ## Nicht ausgeführt (Blocker)
 
-* pluginval (Stufe 5 in der CI, Stufe 8/10 angestrebt) — braucht macOS/Xcode.
-* AU-Val, VST3-Validator, GUI-Renderingtest, Accessibility-Test — macOS.
-  Das neue Manager-Panel ist nur mit `-fsyntax-only` geprüft, nicht gerendert.
+* pluginval lokal nicht ausgeführt; CI-Lauf `49097041288` (Commit `2cbf62d`)
+  fährt Stufe 5 grün. Stufe 8/10 bleibt offen.
+* AU-Val lief in derselben CI grün; VST3-Validator, GUI-Renderingtest und
+  Accessibility-Test nicht. Das neue Manager-Panel ist nur mit
+  `-fsyntax-only` geprüft, nicht gerendert.
 * Sanitizer-Läufe (ASan/UBSan/TSan) — nicht in dieser CI-Stufe.
 * Realer Hörtest, echte Raum-/Gesangsaufnahmen und ein Hold-out auf echten
   Bühnen — keine lizenzierten Aufnahmen und keine Hardware in der VM.

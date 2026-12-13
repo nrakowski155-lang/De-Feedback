@@ -23,7 +23,7 @@ Version 1.2.0, Kanal `latest` (Rolling-Release).
 
 | Blocker | Wirkung | Nötig |
 | --- | --- | --- |
-| Kein macOS/Xcode hier | pluginval Stufe 8/10, AU-Val, GUI-Test, Hörtest nicht ausgeführt | macOS-Runner (CI vorhanden) |
+| Kein macOS/Xcode in dieser Arbeitsumgebung | pluginval Stufe 8/10, GUI-Test, Hörtest nicht ausgeführt; CI fährt Build, auval und pluginval Stufe 5 grün | macOS-Runner (CI vorhanden) |
 | Keine Zertifikate | keine Developer-ID-Signatur, keine Notarisierung | Apple-Zertifikat + Zugangsdaten |
 | Keine Raumaufnahmen | Modell nur synthetisch validiert, keine Feld-FPR | lizenzierte Aufnahmen + Hold-out je Raum |
 | Keine M3-Messung | Inferenz p95 auf Zielhardware unbekannt | M3/Mac-Runner |
