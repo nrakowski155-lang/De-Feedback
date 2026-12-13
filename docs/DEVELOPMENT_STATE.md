@@ -13,7 +13,8 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 ## Abgeschlossen und verifiziert
 
 * Repository-Audit (`docs/PRODUCTION_AUDIT.md`).
-* Testbasis: 202 Checks, 0 Fehler (Befehl in `docs/TEST_REPORT.md`).
+* Testbasis: 202 DSP-Checks plus 56 State-Checks, 0 Fehler (Befehle in
+  `docs/TEST_REPORT.md`).
 * ResonanceNet-S trainiert (104 609 Parameter), in C++ eingebettet und gegen
   PyTorch geprüft (max. Abweichung 1,8e-7). Hold-out: Band-F1 0,865,
   Clip-FPR 0,021. Ablation im DSP-Pfad: F1 1,00, FPR 0,00.
@@ -28,6 +29,9 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
   Gruppenlöschen, Sortieren, CSV-Import/Export und Undo/Redo.
 * JUCE-Übersetzungseinheiten mit `-fsyntax-only` geprüft (weiterhin ohne
   GUI-Lauf).
+* Host-State-Roundtrip: Codec lokal mit 28 Checks; der volle Test gegen den
+  `DeFeedbackAudioProcessor` (Parameter, Presets, Notches) ist das CMake-Ziel
+  `defb_state_tests` und läuft in der macOS-CI.
 
 ## Offen (Auszug)
 

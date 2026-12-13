@@ -10,6 +10,11 @@
   konstant; Hochraten-Ablation F1 1,00/FPR 0,00, 15,8×/7,6× Echtzeit.
 
 ### Hinzugefügt
+* **Host-State-Roundtrip-Test** (`tests/state_test.cpp`, CMake-Ziel
+  `defb_state_tests`): Parameter, Preset-Index und gespeicherte feste Filter
+  werden gespeichert, verändert und wieder geladen; fremde oder unlesbare
+  Zustände bleiben wirkungslos. 28 Codec-Checks laufen lokal, 28 weitere
+  Checks gegen den echten `DeFeedbackAudioProcessor` in der macOS-CI.
 * **Filter Manager** im neuen MANAGER-Panel: Liste mit ID, Frequenz, Tiefe,
   Q und Typ, Mehrfachauswahl, Duplizieren, Sperren, Gruppenlöschen,
   Sortieren, CSV-Import/Export und 20-Schritt-Undo/Redo.

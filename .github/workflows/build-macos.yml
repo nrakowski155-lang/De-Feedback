@@ -96,6 +96,26 @@ jobs:
           fi
           exit ${status}
 
+      - name: Run host state tests
+        run: |
+          set +e
+          ./build/defb_state_tests > /tmp/state-tests.log 2>&1
+          status=$?
+          cat /tmp/state-tests.log
+          {
+            echo "## Host state tests (exit ${status})"
+            echo '```'
+            tail -n 120 /tmp/state-tests.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ ${status} -ne 0 ]; then
+            echo "::error title=Host state tests::the test binary exited with ${status}"
+            grep '\[FAIL\]' /tmp/state-tests.log | head -n 12 | while IFS= read -r line; do
+              echo "::error title=Host state test failed::${line}"
+            done
+          fi
+          exit ${status}
+
       - name: Check binary architectures
         run: |
           lipo -info build/DeFeedback_artefacts/Release/AU/De-Feedback.component/Contents/MacOS/De-Feedback

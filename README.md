@@ -602,7 +602,28 @@ Geprüft werden unter anderem:
   Frequenz und die volle Tiefe (−24 dB gemessen), statt dazwischen zu frieren
 * Reset entfernt alle Notches
 
-Aktueller Stand: **202 Checks, 0 Fehler**.
+Der Host-Zustand hat einen eigenen Roundtrip-Test (`tests/state_test.cpp`,
+CMake-Ziel `defb_state_tests`): Parameter, Preset-Index und die gespeicherten
+festen Filter werden gespeichert, verändert und wieder geladen. Der volle Test
+läuft gegen den echten `DeFeedbackAudioProcessor` in der macOS-CI. Ohne
+JUCE-Audiogeräte lässt sich der Codec-Teil lokal bauen (JUCE-Checkout nötig):
+
+```bash
+g++ -O1 -std=c++20 -I "$JUCE/modules" -I Source \
+    -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJUCE_USE_CURL=0 -DJUCE_WEB_BROWSER=0 \
+    -DJUCE_MODULE_AVAILABLE_juce_core=1 -DJUCE_MODULE_AVAILABLE_juce_events=1 \
+    -DJUCE_MODULE_AVAILABLE_juce_data_structures=1 \
+    "$JUCE/modules/juce_core/juce_core.cpp" \
+    "$JUCE/modules/juce_core/juce_core_CompilationTime.cpp" \
+    "$JUCE/modules/juce_events/juce_events.cpp" \
+    "$JUCE/modules/juce_data_structures/juce_data_structures.cpp" \
+    tests/state_test.cpp -o /tmp/defb_state_codec -ldl -lpthread
+/tmp/defb_state_codec
+```
+
+Aktueller Stand: **202 DSP-Checks und 56 State-Checks, 0 Fehler**. Davon laufen
+28 State-Checks lokal als Codec-Teil; die 28 AudioProcessor-Checks baut und
+fährt die CI.
 
 ---
 

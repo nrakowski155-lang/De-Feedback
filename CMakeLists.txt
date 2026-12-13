@@ -92,4 +92,33 @@ if (DEFB_BUILD_TESTS)
         Source/ai/NeuralMaskModel.cpp)
     target_include_directories(defb_dsp_tests PRIVATE Source Source/dsp Source/ai tests)
     set_target_properties(defb_dsp_tests PROPERTIES CXX_STANDARD 20)
+
+    # Host state roundtrip against the real AudioProcessorValueTreeState, the
+    # factory presets and the engine's fixed filters. It needs the JUCE modules
+    # the plug-in uses; tests/state_test.cpp also builds without JUCE's audio
+    # processor layer (see docs/TESTING.md) and then covers the codec only.
+    add_executable(defb_state_tests
+        tests/state_test.cpp
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp
+        Source/dsp/DeFeedbackEngine.cpp
+        Source/ai/MaskModel.cpp
+        Source/ai/NeuralMaskModel.cpp)
+    target_include_directories(defb_state_tests PRIVATE Source Source/dsp Source/ai tests)
+    set_target_properties(defb_state_tests PROPERTIES CXX_STANDARD 20)
+    target_compile_definitions(defb_state_tests PRIVATE
+        DEFB_STATE_TEST_PROCESSOR=1
+        JucePlugin_Name="De-Feedback"
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0
+        JUCE_REPORT_APP_USAGE=0)
+    target_link_libraries(defb_state_tests
+        PRIVATE
+            juce::juce_audio_utils
+            juce::juce_audio_processors
+            juce::juce_gui_extra
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_warning_flags)
 endif()

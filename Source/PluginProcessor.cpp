@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "StateCodec.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -429,67 +430,28 @@ void DeFeedbackAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
     // Keep the learned fixed filters in the host state. They are the result of
     // a ring-out and must survive a project reload; dynamic notches are
     // transient and are deliberately not saved.
-    auto state = apvts.copyState();
-    state.removeChild (state.getChildWithName ("NOTCHES"), nullptr);
+    defb::SavedNotch saved[defb::Engine::kMaxNotches] {};
+    const int count = engine.getSavedNotches (saved, defb::Engine::kMaxNotches);
+
+    const auto state = defb::makeHostState (apvts.copyState(), currentProgram, saved, count);
 
     if (auto xml = state.createXml())
-    {
-        xml->setAttribute ("stateVersion", 2);
-        xml->setAttribute ("program", currentProgram);
-
-        auto* list = xml->createNewChildElement ("NOTCHES");
-        defb::SavedNotch saved[defb::Engine::kMaxNotches] {};
-        const int count = engine.getSavedNotches (saved, defb::Engine::kMaxNotches);
-
-        for (int i = 0; i < count; ++i)
-        {
-            auto* notch = list->createNewChildElement ("NOTCH");
-            notch->setAttribute ("freq",   (double) saved[i].freq);
-            notch->setAttribute ("q",      (double) saved[i].q);
-            notch->setAttribute ("depth",  (double) saved[i].depthDb);
-            notch->setAttribute ("manual", saved[i].manual ? 1 : 0);
-        }
-
         copyXmlToBinary (*xml, destData);
-    }
 }
 
 void DeFeedbackAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
     {
-        if (! xml->hasTagName (apvts.state.getType()))
+        defb::HostState state;
+
+        if (! defb::readHostState (juce::ValueTree::fromXml (*xml), apvts.state.getType(),
+                                   kNumFactoryPresets, state))
             return;
 
-        const int program = xml->getIntAttribute ("program", 0);
-        currentProgram = program >= 0 && program < kNumFactoryPresets ? program : 0;
-
-        defb::SavedNotch saved[defb::Engine::kMaxNotches] {};
-        int count = 0;
-
-        if (auto* list = xml->getChildByName ("NOTCHES"))
-        {
-            for (auto* notch = list->getFirstChildElement();
-                 notch != nullptr && count < defb::Engine::kMaxNotches;
-                 notch = notch->getNextElement())
-            {
-                if (! notch->hasTagName ("NOTCH"))
-                    continue;
-
-                saved[count].freq    = (float) notch->getDoubleAttribute ("freq", 1000.0);
-                saved[count].q       = (float) notch->getDoubleAttribute ("q", 16.0);
-                saved[count].depthDb = (float) notch->getDoubleAttribute ("depth", 18.0);
-                saved[count].pinned  = true;
-                saved[count].manual  = notch->getIntAttribute ("manual", 0) != 0;
-                ++count;
-            }
-        }
-
-        auto tree = juce::ValueTree::fromXml (*xml);
-        tree.removeChild (tree.getChildWithName ("NOTCHES"), nullptr);
-        apvts.replaceState (tree);
-
-        engine.restoreNotches (saved, count);
+        currentProgram = state.program;
+        apvts.replaceState (state.parameterState);
+        engine.restoreNotches (state.notches, state.numNotches);
     }
 }
 

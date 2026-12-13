@@ -25,6 +25,7 @@ Zusätzlich: `-fsyntax-only` mit `-Wall -Wextra` für
 | Hochrate 96/192 kHz | 24 | Patch-Fenster 1,365 s, FFT 4096/8192, Ablation F1 1,00 / FPR 0,00 |
 | History/Filter-Datei | 18 | Ereignisse, CSV/JSON, Filter-CSV-Roundtrip, Phantom-Release und Gegenfall |
 | Manager-Layout | 24 | Mindest-, Standard-, breite und Maximalgröße ohne Überlappung |
+| Host-Zustand (Codec) | 28 | XML-Roundtrip, Defaults, Kappung, fremder Zustand, leere Liste |
 
 Enthalten sind unter anderem:
 
@@ -67,6 +68,12 @@ Enthalten sind unter anderem:
   werden akzeptiert.
 
 ## Nicht ausgeführt (Blocker)
+
+* Die AudioProcessor-Stufe von `tests/state_test.cpp` (28 Checks: Parameter,
+  Presets, gespeicherte Notches, fremder Zustand) braucht die JUCE-Module mit
+  GUI. In der VM fehlen X11-/ALSA-Header und cmake; das CMake-Ziel
+  `defb_state_tests` baut und läuft deshalb in der macOS-CI. Lokal ausgeführt
+  ist der Codec-Teil (28 Checks, 0 Fehler).
 
 * pluginval lokal nicht ausgeführt; CI-Lauf `49103437752` (Commit `56ea92c`)
   fährt die Stufen 5–8 mit pluginval 2.0.0-beta3 grün. Stufe 9/10 bleibt offen.
