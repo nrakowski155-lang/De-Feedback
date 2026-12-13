@@ -20,7 +20,7 @@ Zusätzlich: `-fsyntax-only` mit `-Wall -Wextra` für
 | Bereich | Checks | Ergebnis |
 | --- | --- | --- |
 | Gesamt | 202 | **0 Fehler** |
-| ResonanceNet-S | 6 | C++-Inferenz = PyTorch (1,8e-7), 8,30 ms/Patch; Timing-Gate: schnellste von 7 Chargen < 10 ms |
+| ResonanceNet-S | 6 | C++-Inferenz = PyTorch (1,8e-7); 8,30 ms/Patch (Wanduhr, M3); Gate: CPU-Zeit < 10 ms |
 | Ablation (48 kHz) | 3 | Netz F1 1,00 / FPR 0,00, Heuristik F1 0,67 / FPR 1,00 (32 Engine-Patches) |
 | Hochrate 96/192 kHz | 24 | Patch-Fenster 1,365 s, FFT 4096/8192, Ablation F1 1,00 / FPR 0,00 |
 | History/Filter-Datei | 18 | Ereignisse, CSV/JSON, Filter-CSV-Roundtrip, Phantom-Release und Gegenfall |

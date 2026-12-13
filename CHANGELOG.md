@@ -20,7 +20,8 @@
   CSV oder JSON; Live-Ansicht im Manager-Panel.
 * Tests für Hochrate, Patch-Fenster, History-Serialisierung,
   Filter-CSV-Roundtrip, Phantom-Release und Manager-Geometrie; Gesamtzahl
-  202 Checks.
+  202 Checks. Das Inferenz-Timing misst CPU-Zeit statt Wanduhr, damit
+  Lastspitzen des CI-Runners den 10-ms-Gate nicht fälschlich auslösen.
 * pluginval 2.0.0-beta3 prüft die VST3 in der CI schrittweise auf Stufe 5–8;
   auval und die Installer-Tests bleiben grün.
 

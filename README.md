@@ -302,9 +302,8 @@ GUI-Tests) auf Lifecycle, Zustand, Parameter und Audio geprüft; ein Fehlschlag
 bricht den Lauf ab. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
 121 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
 fünf Release-Assets stimmen mit `SHA256SUMS` überein. Der aktuelle lokale Stand
-hat **202 Checks**. CI-Lauf `49103437752` (Commit `56ea92c`) war mit
-Universal-Build, pluginval Stufen 5–8, auval, Installer und Rolling-Release
-grün.
+hat **202 Checks**. Die CI prüft Universal-Build, pluginval Stufen 5–8, auval,
+Installer und Rolling-Release; den jeweils letzten Stand zeigt der Actions-Tab.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
 Nach dem Download aus GitHub die Quarantäne entfernen:
