@@ -1,7 +1,7 @@
 # Master-Checkliste
 
 Legende: OPEN · IN PROGRESS · IMPLEMENTED · VERIFIED · BLOCKED · N/A
-Stand: 2026-12-12. VERIFIED heißt: durch einen Test oder eine Messung in
+Stand: 2026-12-13. VERIFIED heißt: durch einen Test oder eine Messung in
 dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 
 ## 3 Repository-Audit
@@ -9,7 +9,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Punkt | Status | Nachweis / Grund |
 | --- | --- | --- |
 | Alle Quelldateien untersucht | VERIFIED | `docs/PRODUCTION_AUDIT.md` |
-| DSP-Engine analysiert | VERIFIED | Engine ohne JUCE, 136 Checks |
+| DSP-Engine analysiert | VERIFIED | Engine ohne JUCE, 171 Checks |
 | Prozessor, UI, KI, Training, Tests, CMake, Actions, Installer | VERIFIED | Audit §1 |
 | Unvollständige Implementierungen benannt | VERIFIED | Audit §2 (G13, R1–R7) |
 | Datenrennen/Speicher/Performance geprüft | VERIFIED | Code-Durchsicht, Snapshot-Muster |
@@ -20,7 +20,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 
 | Punkt | Status | Nachweis / Grund |
 | --- | --- | --- |
-| FFT-Erkennung, Peak-Erkennung, Interpolation | VERIFIED | 136 Checks, 0,22 Hz Fehler bei 1237 Hz |
+| FFT-Erkennung, Peak-Erkennung, Interpolation | VERIFIED | 171 Checks, 0,22 Hz Fehler bei 1237 Hz |
 | Spektrale Umgebung, Isolation | VERIFIED | ±1/6 Oktave, 6 dB |
 | Zeitliche Frequenzstabilität | VERIFIED | `longSteady`, `stationary`; Glissando-Test grün |
 | Wachstumsanalyse relativ | VERIFIED | G13-Regression + Korpus |
@@ -54,7 +54,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Adaptiv kurz/lang | VERIFIED | 2048 je Frame, 4096 alle 16 Hops |
 | Genauigkeit < 200 Hz | IMPLEMENTED | Fein-FFT + Interpolation; 90-Hz-Test grün, Genauigkeit nicht separat vermessen |
 | Keine Zusatzlatenz | VERIFIED | 0 Samples, Analyse aus dem Hop-Puffer |
-| CPU-Last / Benchmark-Vergleich | VERIFIED | 31,4× Echtzeit gemessen |
+| CPU-Last / Benchmark-Vergleich | VERIFIED | 41,8× Echtzeit gemessen (48 kHz) |
 
 ## 4.4 Predictive Detection
 
@@ -110,6 +110,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Precision/Recall/F1/FPR auf Hold-out | VERIFIED (synthetisch) | Band-F1 0,865, Clip-FPR 0,021 auf 400 Patches |
 | Ablation neuronales Modell vs. Heuristik | VERIFIED | 32 Engine-Patches: F1 1,00 vs. 0,67; FPR 0,00 vs. 1,00 |
 | Inferenzzeit, RAM | VERIFIED (VM) / BLOCKED (M3) | 8,30 ms/Patch, 2 vCPUs; M3 nicht gemessen |
+| 96/192 kHz: Zeitfenster und FFT der KI | VERIFIED | Frames dezimiert (2/4), 4096/8192-FFT für ~42,7 ms; Hochraten-Ablation F1 1,00/FPR 0,00; 15,8×/7,6× Echtzeit |
 | Training/Fine-Tuning auf echten Aufnahmen | BLOCKED | keine lizenzierten Raum-/Gesangsaufnahmen |
 | Großes Core-ML-Modell (1,21 Mio.) | BLOCKED | nicht trainiert, Plattform-SDK fehlt |
 | Kein Modell im Audio-Thread, Fallback | VERIFIED | Hintergrund-Thread, DSP-Fallback, Status `NEURAL` |
@@ -137,16 +138,16 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Risk Monitor (Frequenz, Konfidenz, Wachstum, Status) | IMPLEMENTED | Spektrum + Statuszeile |
 | KI-Backend/veraltet/Fallback angezeigt | IMPLEMENTED | Statuszeile |
 | Keine erfundenen Prozentwerte | VERIFIED | es werden keine Prozente angezeigt |
-| Feedback History mit CSV/JSON | OPEN | |
+| Feedback History mit CSV/JSON | IMPLEMENTED | Manager-Panel mit Live-Liste, Engine-Ringpuffer (seqlock), CSV/JSON-Export; Serializer getestet, UI nicht visuell geprüft |
 
 ## 9 Filter Manager
 
 | Punkt | Status | Grund |
 | --- | --- | --- |
 | Eigenschaften je Filter (ID, Frequenz, dB, Q, Kanal, Typ, permanent/dynamisch, Auto/Manuell, Status, Sperre) | IMPLEMENTED | `NotchInfo`, gespeicherte Filter |
-| Hinzufügen/Bearbeiten/Löschen/Deaktivieren/Sperren/Duplizieren/Sortieren | IMPLEMENTED | Engine-API + Grafik; Duplizieren/Sortieren nicht in der UI |
-| Mehrfachauswahl, Gruppenlöschung | OPEN | |
-| Undo/Redo, Export/Import der Filterliste | OPEN | |
+| Hinzufügen/Bearbeiten/Löschen/Deaktivieren/Sperren/Duplizieren/Sortieren | IMPLEMENTED | Engine-API + Manager-Panel; Duplizieren und Sortieren jetzt in der UI; nicht visuell geprüft |
+| Mehrfachauswahl, Gruppenlöschung | IMPLEMENTED | ListBox mit Mehrfachauswahl; Gruppenlöschen über alle markierten IDs; nicht visuell geprüft |
+| Undo/Redo, Export/Import der Filterliste | IMPLEMENTED | 20-Schritt-Snapshot-Undo/Redo, CSV-Export/Import; CSV-Roundtrip getestet, UI nicht visuell geprüft |
 
 ## 10 UI/UX
 
@@ -166,7 +167,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | 18 Factory-Presets | IMPLEMENTED | 18 Einträge in `factoryPresets`; nicht im GUI-Lauf geprüft |
 | Eigene Presets, Import/Export, Kategorien, Favoriten | IMPLEMENTED | ValueTree-Presets |
 | Versionierung, Werksreset, Fehlerbehandlung | IMPLEMENTED | Version im Preset |
-| Raumprofile (speichern/laden/exportieren, permanente Filter) | OPEN | |
+| Raumprofile (speichern/laden/exportieren, permanente Filter) | IMPLEMENTED | EXP/IMP im Manager speichert nur feste Filter als CSV-Raumprofil; Import setzt sie wieder fest. Kein Profilbrowser, Dateiname ist der Profilname. |
 
 ## 12 Workflow
 
@@ -200,7 +201,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Unterdrückung < 100 ms | VERIFIED | Howl nach 70 ms bei 0,103 (von 0,300) |
 | KI p95 < 10 ms auf M3 | BLOCKED | keine Hardware; 8,30 ms/Patch auf 2 vCPUs gemessen |
 | 32 Instanzen, 24 h Lauf | BLOCKED | keine Hardware |
-| 44,1–192 kHz, 32–2048 Samples | VERIFIED | Tests je Rate und Blockgröße |
+| 44,1–192 kHz, 32–2048 Samples | VERIFIED | Tests je Rate und Blockgröße; KI-Patch bei 48/96/192 kHz auf 1,37 s normiert |
 
 ## 15 Plattform/Host
 
@@ -225,7 +226,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 
 | Punkt | Status | Grund |
 | --- | --- | --- |
-| DSP-Tests (Statik, mehrere, schnell/langsam, tief/hoch, Pegel, geschlossener Kreis, Raten, Blöcke, NaN, Clipping, Offline) | VERIFIED | 136 Checks |
+| DSP-Tests (Statik, mehrere, schnell/langsam, tief/hoch, Pegel, geschlossener Kreis, Raten, Blöcke, NaN, Clipping, Offline) | VERIFIED | 171 Checks |
 | Wandernde Howls, veränderliche Schleifen | OPEN | |
 | Filterkapazität voll, permanent/dynamisch/manuell/hybrid | VERIFIED | Kapazitäts- und Sperrtests |
 | ASan/UBSan/TSan, Leaks, Races, Fuzzing | OPEN | nicht in der CI |
@@ -281,7 +282,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Troubleshooting, FAQ, Systemanforderungen, Kompatibilität | IN PROGRESS | README teilweise |
 | Architektur, Entwicklung, Build, Training, Test, Release | VERIFIED | `docs/` |
 | Changelog | VERIFIED | `CHANGELOG.md` |
-| Webseite aktualisiert | OPEN | 136 Checks und Modell noch nicht auf der Website |
+| Webseite aktualisiert | OPEN | 171 Checks und Modell noch nicht auf der Website |
 
 ## 22 Definition of Done (Produkt)
 
@@ -292,10 +293,10 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Keine reproduzierbaren Abstürze | BLOCKED (kein GUI-Lauf) |
 | Keine bekannten Datenrennen | VERIFIED (Durchsicht) |
 | Keine relevanten Speicherlecks | BLOCKED (kein ASan-Lauf) |
-| Alle automatisierten Tests grün | VERIFIED (136/136) |
+| Alle automatisierten Tests grün | VERIFIED (171/171) |
 | Alle Plugin-Validierungen grün | IN PROGRESS (Stufe 5) |
 | Installer zuverlässig getestet | BLOCKED (macOS) |
-| Reale Performance-Messungen | VERIFIED (31,4×) |
+| Reale Performance-Messungen | VERIFIED (41,8×) |
 | Reale Praxisvalidierung | BLOCKED |
 | KI-Angaben gedeckt | VERIFIED (trainiertes Modell, Messwerte und Grenzen dokumentiert) |
 | Kommerzielle Lizenzfragen geklärt | OPEN |

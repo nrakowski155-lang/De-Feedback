@@ -7,8 +7,8 @@ acht Sekunden Material mit drei aktiven Notches (Demo-Material mit Howls).
 
 | Messgröße | Wert |
 | --- | --- |
-| Rechenzeit für 8 s Audio | 0,25 s |
-| Echtzeitfaktor | **31,4×** |
+| Rechenzeit für 8 s Audio | 0,19 s |
+| Echtzeitfaktor | **41,8×** |
 | Zusätzliche Latenz im Live-Pfad | 0 Samples |
 | Erste Schutzreaktion (geschlossener Kreis im Test) | **70 ms** |
 | Loop-Pegel mit Plugin | 0,000 (ohne 0,252) |
@@ -16,9 +16,11 @@ acht Sekunden Material mit drei aktiven Notches (Demo-Material mit Howls).
 | Notch-Kapazität | 24 |
 | ResonanceNet-S Inferenz | **8,30 ms/Patch** (1 Thread, 2 vCPUs) |
 | Modellparameter / Gewichte | 104 609 / ca. 0,42 MB float32 |
+| AI-Analyse 96 kHz | **15,8× Echtzeit** (2 vCPUs, 4096-FFT) |
+| AI-Analyse 192 kHz | **7,6× Echtzeit** (2 vCPUs, 8192-FFT) |
 
 Der Wert liegt unter dem früheren (~45×), weil pro Kanal ein zweites
-Analysespektrum und alle 16 Hops eine Fein-FFT laufen. Das ist der bewusste
+Analysespektrum und regelmäßig eine Fein-FFT laufen. Das ist der bewusste
 Tausch: Fehlalarme kosten mehr als CPU. Die Modell-Inferenz läuft im
 AI-Worker, nicht im Audio-Callback, und wird bei 85 ms Patch-Intervall nur
 etwa alle 10 Blöcke fällig.

@@ -17,6 +17,9 @@ markiert jede gesetzte Frequenz mit Frequenzlabel und Tiefe und bietet acht
 Regler plus Frequenzbereich, Music-Guard-, AI-, AUTO-Q- und LOCK-Schalter
 sowie einen CLEAR-Button. Filter lassen sich per Doppelklick setzen, mit der
 Maus ziehen, per Mausrad in Q ändern und per Rechtsklick einzeln löschen.
+Der **MANAGER**-Knopf öffnet eine Liste aller Filter und die Feedback History:
+Mehrfachauswahl, Duplizieren, Sperren, Gruppenlöschen, Sortieren, CSV-Import/
+-Export, Undo/Redo sowie History-Export als CSV oder JSON.
 
 Die zweite Ausbaustufe heißt **ResonanceAI**: ein trainiertes, kausales
 CNN+GRU (ResonanceNet-S, 104 609 Parameter) liefert eine Bandmaske, die der
@@ -173,6 +176,10 @@ Angehängt werden `De-Feedback-Installer.pkg` (Bootstrap), `De-Feedback.pkg`
   Worker-Thread berechnet, kann die Evidenz um bis zu +8 dB verstärken und bei
   ≥ 70 % Konfidenz den Music Guard überstimmen – aber nie eine Erkennung
   verhindern
+* **rate-normierter KI-Eingang**: bei 96/192 kHz werden die AI-Frames
+  dezimiert (jeder 2./4.) und die AI-FFT auf 4096/8192 verlängert. Das
+  64-Frame-Fenster bleibt damit 1,37 s und das Analysefenster 42,7 ms lang,
+  statt auf ein Drittel bzw. Viertel zu schrumpfen
 
 **Unterdrückung**
 
@@ -294,7 +301,8 @@ abgesichert. Das VST3 wird zusätzlich mit **pluginval** (Stufe 5, ohne
 GUI-Tests) auf Lifecycle, Zustand, Parameter und Audio geprüft; ein Fehlschlag
 bricht den Lauf ab. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
 121 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
-fünf Release-Assets stimmen mit `SHA256SUMS` überein.
+fünf Release-Assets stimmen mit `SHA256SUMS` überein. Der aktuelle lokale Stand
+hat **171 Checks**; ein neuer CI-Lauf steht noch aus.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
 Nach dem Download aus GitHub die Quarantäne entfernen:
@@ -413,6 +421,9 @@ g++ -O2 -std=c++20 -I Source/dsp demo/render_demo.cpp \
 5. Vor dem nächsten Song ggf. **CLEAR** – danach HUNT einfach stehen lassen.
 6. Für Aufnahmen/Studio: **DYNAMIC**, dann lösen sich Notches wieder, wenn die
    Kopplung verschwindet.
+7. **MANAGER** öffnen, um Filter zu sortieren, zu sperren, zu duplizieren oder
+   die Liste als CSV zu sichern; die Feedback History lässt sich dort als CSV
+   oder JSON exportieren.
 
 Das Plugin hat **0 Latenz** (kein Lookahead), ist also auch im Monitoring
 einsetzbar.
@@ -444,6 +455,16 @@ zweiter Druck auf LOCK gibt die Filter wieder frei; CLEAR löscht alle.
 diese Frequenz (Tiefe und Q kommen aus den Reglern). Ziehen verschiebt ihn und
 ändert die Tiefe, das Mausrad ändert Q, Rechtsklick löscht ihn. Die gelbe
 Summenkurve zeigt, was alle Filter zusammen mit dem Signal machen.
+
+Der **MANAGER** listet alle aktiven Filter mit ID, Frequenz, Tiefe, Q und Typ.
+Mehrere Zeilen lassen sich markieren und gemeinsam löschen, sperren oder
+duplizieren. SORT wechselt die Reihenfolge; EXP/IMP schreibt bzw. liest die
+Filterliste als CSV. EXP/IMP dient als **Raumprofil**: Es speichert nur feste
+Filter; der Dateiname ist der Profilname. UNDO/REDO nimmt die letzten 20
+Bearbeitungen zurück. Die
+rechte Hälfte zeigt die Feedback History; CSV/JSON exportiert sie in den
+Dokumente-Ordner, CLEAR leert sie. Die History ist ein Protokoll, keine
+Audiofunktion.
 
 Bei Rückkopplung im Bass (z. B. Kontrabass, Bass-Amp) ggf. Low auf 60–80 Hz
 setzen, damit musikalische Grundtöne nicht als Feedback gelten.
@@ -551,7 +572,7 @@ Geprüft werden unter anderem:
 * Dynamic-Modus gibt den Notch frei, wenn die Kopplung weg ist
 * 4096er-Bestätigung: 1237,4 Hz auf **0,22 Hz** genau, Auto-Q bis 80 (WIDTH 80)
 * Extremwerte (24 Notches, −36 dB, Q 80, 96 kHz) bleiben stabil und endlich
-* Rechenbudget: 8 s Stereo mit aktiven Notches in ~0,17 s = **> 40×
+* Rechenbudget: 8 s Stereo mit aktiven Notches in ~0,19 s = **41,8×
   Echtzeit** auf einem Kern
 * 64 × 256-Patch: Revision, Wertebereich 0…1, Signalanteil
 * Masken-Vertrag: frische Maske wird übernommen, Modell und Konfidenz gemeldet
@@ -567,6 +588,12 @@ Geprüft werden unter anderem:
 * Built-in-Modell: Stille → niedrige, schmaler Peak → hohe Konfidenz
 * KI-Maske setzt eine gehaltene Resonanz, die der DSP allein verwirft
 * Built-in-Maske über den Worker-Pfad auf 12 s Musik → **keine** Fehlauslösung
+* Sample-Rate-Normierung: 48/96/192 kHz halten Patch 1,365 s und AI-FFT
+  2048/4096/8192; nach 1 s sind die ältesten Frames noch leer
+* Hochrate-Ablation: je 12 echte Engine-Patches bei 96/192 kHz → **F1 1,00,
+  FPR 0,00**; AI-Analyse **15,8×/7,6×** Echtzeit auf 2 vCPUs
+* Feedback History: Erkennung, Release, CLEAR und Frequenz werden erfasst;
+  CSV/JSON valide; Filter-CSV-Roundtrip mit Q, Tiefe und Flags
 * manuelle Filter: setzen, verschieben, Q ändern, löschen, wiederherstellen
 * LOCK: zwei feste Filter bleiben stehen, wenn ein neuer Howl dazukommt
 * fester Zustand: nur gesperrte Filter werden gespeichert, dynamische nicht
@@ -574,7 +601,7 @@ Geprüft werden unter anderem:
   Frequenz und die volle Tiefe (−24 dB gemessen), statt dazwischen zu frieren
 * Reset entfernt alle Notches
 
-Aktueller Stand: **136 Checks, 0 Fehler**.
+Aktueller Stand: **171 Checks, 0 Fehler**.
 
 ---
 

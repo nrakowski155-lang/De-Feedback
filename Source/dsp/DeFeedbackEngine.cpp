@@ -48,6 +48,37 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
     maxBlock_   = std::max (1, maxBlockSize);
 
+    // Keep the AI patch at the trained cadence. A 96 kHz stream produces two
+    // analysis frames per 5.33 ms, a 192 kHz stream four; feeding every frame
+    // would shorten the 256-frame patch (and the model's 1.37 s context) by the
+    // same factor. The detector keeps its native frame rate.
+    aiDecimation_ = std::clamp ((int) std::lround (sampleRate_ / 48000.0), 1, 8);
+
+    // Select the AI FFT size for a ~42.7 ms window (2048 at 48 kHz, 4096 at
+    // 96 kHz, 8192 at 192 kHz). The detector keeps its faster 2048-point view.
+    {
+        const double target = 0.0426667 * sampleRate_;
+        int order = 11;
+
+        while (order < 13 && (1 << order) < (int) std::lround (target))
+            ++order;
+
+        aiFftSize_ = 1 << order;
+        fftAi_.reset (order);
+    }
+
+    for (int i = 0; i < kAiMaxFft; ++i)
+    {
+        aiWindow_[(size_t) i] = 0.0f;
+
+        if (i < aiFftSize_)
+        {
+            const double w = 0.5 - 0.5 * std::cos (2.0 * Fft::kPi * (double) i
+                                                   / (double) (aiFftSize_ - 1));
+            aiWindow_[(size_t) i] = (float) w;
+        }
+    }
+
     // Hann analysis windows
     for (int i = 0; i < kFftSize; ++i)
     {
@@ -73,6 +104,9 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     for (int b = 0; b <= kNumBands; ++b)
         edges[(size_t) b] = inverseMel (mLow + (mHigh - mLow) * (double) b / (double) kNumBands);
 
+    const double aiBinHz = sampleRate_ / (double) aiFftSize_;
+    const int    aiBins  = aiFftSize_ / 2 + 1;
+
     for (int b = 0; b < kNumBands; ++b)
     {
         const int lo = std::clamp ((int) std::floor (edges[(size_t) b] / binHz), 1, kNumBins - 2);
@@ -81,6 +115,11 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
         bandLo_[(size_t) b]   = lo;
         bandHi_[(size_t) b]   = hi;
         bandFreq_[(size_t) b] = (float) (0.5 * (edges[(size_t) b] + edges[(size_t) b + 1]));
+
+        const int aiLo = std::clamp ((int) std::floor (edges[(size_t) b] / aiBinHz), 1, aiBins - 2);
+        const int aiHi = std::clamp ((int) std::ceil (edges[(size_t) b + 1] / aiBinHz), aiLo, aiBins - 2);
+        aiBandLo_[(size_t) b] = aiLo;
+        aiBandHi_[(size_t) b] = aiHi;
     }
 
     // One lookup per FFT bin instead of a 64-band log-distance search per peak.
@@ -107,6 +146,14 @@ void Engine::reset()
     db_.fill (-120.0f);
     floorDb_.fill (-120.0f);
     fineDb_.fill (-120.0f);
+    aiDb_.fill (-120.0f);
+    aiHist_.fill (0.0f);
+    aiHistR_.fill (0.0f);
+    aiRe_.fill (0.0f);
+    aiIm_.fill (0.0f);
+    aiRe2_.fill (0.0f);
+    aiIm2_.fill (0.0f);
+    aiHistPos_ = 0;
     prefix_.fill (0.0f);
 
     for (auto& frame : patch_)
@@ -116,6 +163,9 @@ void Engine::reset()
     histFinePos_ = 0;
     hopCount_    = 0;
     frameCount_  = 0;
+    aiDecimCounter_ = 0;
+    aiPublishCounter_ = 0;
+    engineTimeSeconds_ = 0.0;
     warmupFrames_ = kFftSize / kHop + 2;
     patchWrite_  = 0;
     clearing_    = false;
@@ -144,6 +194,7 @@ void Engine::reset()
     aiConfidence_ = 0.0f;
     aiModel_      = ai::kModelNone;
 
+    clearHistoryNow();
     publishPatch();
     publishSnapshot();
 }
@@ -233,6 +284,10 @@ void Engine::pushSample (float left, float right) noexcept
     histFine_[(size_t) histFinePos_] = left;
     histFineR_[(size_t) histFinePos_] = right;
     histFinePos_ = (histFinePos_ + 1) & (kFineSize - 1);
+
+    aiHist_[(size_t) aiHistPos_] = left;
+    aiHistR_[(size_t) aiHistPos_] = right;
+    aiHistPos_ = (aiHistPos_ + 1) & (kAiMaxFft - 1);
 }
 
 // Depth of a notch: the prominence the resonance has now, or the prominence it
@@ -248,6 +303,8 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
 {
     if (left == nullptr || numSamples <= 0)
         return;
+
+    engineTimeSeconds_ += (double) numSamples / sampleRate_;
 
     // A non-finite sample would poison the filter state and every later block.
     // Repair the block once, quietly, and keep processing: a host can deliver
@@ -646,14 +703,58 @@ void Engine::fillPatchFrame() noexcept
 {
     auto& frame = patch_[(size_t) patchWrite_];
 
-    for (int b = 0; b < kNumBands; ++b)
+    // 48 kHz and below: the detector FFT already has the training window.
+    // Above: run a dedicated 4096/8192-point transform so the model sees the
+    // same ~42.7 ms of signal and the same mel resolution it was trained on.
+    if (aiFftSize_ > kFftSize)
     {
-        float level = -120.0f;
+        for (int i = 0; i < aiFftSize_; ++i)
+        {
+            const int idx = (aiHistPos_ + kAiMaxFft - aiFftSize_ + i) & (kAiMaxFft - 1);
+            aiRe_[(size_t) i]  = aiHist_[(size_t) idx] * aiWindow_[(size_t) i];
+            aiIm_[(size_t) i]  = 0.0f;
+            aiRe2_[(size_t) i] = aiHistR_[(size_t) idx] * aiWindow_[(size_t) i];
+            aiIm2_[(size_t) i] = 0.0f;
+        }
 
-        for (int k = bandLo_[(size_t) b]; k <= bandHi_[(size_t) b]; ++k)
-            level = std::max (level, db_[(size_t) k]);
+        fftAi_.forward (aiRe_.data(), aiIm_.data());
+        fftAi_.forward (aiRe2_.data(), aiIm2_.data());
 
-        frame[(size_t) b] = normalisedDb (level);
+        const float norm = 4.0f / (float) aiFftSize_;
+        const int   bins = aiFftSize_ / 2 + 1;
+
+        for (int k = 0; k < bins; ++k)
+        {
+            const float magL = std::sqrt (aiRe_[(size_t) k] * aiRe_[(size_t) k]
+                                          + aiIm_[(size_t) k] * aiIm_[(size_t) k]) * norm;
+            const float magR = std::sqrt (aiRe2_[(size_t) k] * aiRe2_[(size_t) k]
+                                          + aiIm2_[(size_t) k] * aiIm2_[(size_t) k]) * norm;
+            aiDb_[(size_t) k] = std::max (20.0f * std::log10 (magL + 1.0e-9f),
+                                          20.0f * std::log10 (magR + 1.0e-9f));
+            aiDb_[(size_t) k] = std::max (aiDb_[(size_t) k], -120.0f);
+        }
+
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            float level = -120.0f;
+
+            for (int k = aiBandLo_[(size_t) b]; k <= aiBandHi_[(size_t) b]; ++k)
+                level = std::max (level, aiDb_[(size_t) k]);
+
+            frame[(size_t) b] = normalisedDb (level);
+        }
+    }
+    else
+    {
+        for (int b = 0; b < kNumBands; ++b)
+        {
+            float level = -120.0f;
+
+            for (int k = bandLo_[(size_t) b]; k <= bandHi_[(size_t) b]; ++k)
+                level = std::max (level, db_[(size_t) k]);
+
+            frame[(size_t) b] = normalisedDb (level);
+        }
     }
 
     patchWrite_ = (patchWrite_ + 1) % kPatchFrames;
@@ -784,8 +885,15 @@ void Engine::analyzeFrame() noexcept
         db_[(size_t) k] = std::max (std::max (dbL, dbR), -120.0f);
     }
 
-    if (params_.aiAssist)
+    bool aiFrameWritten = false;
+
+    if (params_.aiAssist && aiDecimCounter_ == 0)
+    {
         fillPatchFrame();
+        aiFrameWritten = true;
+    }
+
+    aiDecimCounter_ = (aiDecimCounter_ + 1) % std::max (1, aiDecimation_);
 
     const bool confirmFrame = (frameCount_ % kConfirmEvery) == 0;
 
@@ -793,7 +901,11 @@ void Engine::analyzeFrame() noexcept
     {
         refineTracks();
 
-        if (params_.aiAssist)
+        // Publish about every 10.7 ms. At 44.1/48 kHz every new frame is one
+        // publish; at 96/192 kHz every second new frame is. Publishing more
+        // often only copies the same patch again and wakes the worker early.
+        if (params_.aiAssist && aiFrameWritten
+            && (aiDecimation_ == 1 || (++aiPublishCounter_ % 2) == 0))
             publishPatch();
     }
 
@@ -1424,6 +1536,10 @@ void Engine::analyzeFrame() noexcept
 
             if (preCutExpired)
             {
+                if (notch.targetDb < -0.1f)
+                    recordHistory (HistoryEventType::released, notch.freq, -notch.targetDb,
+                                   notch.q, notch.id, notch.manual, notch.pinned);
+
                 notch.targetDb = 0.0f;
 
                 if (notch.gainDb > -0.1f)
@@ -1437,6 +1553,10 @@ void Engine::analyzeFrame() noexcept
             if (params_.mode == Mode::Dynamic
                 && (frame - track.lastSeen) > releaseFrames)
             {
+                if (notch.targetDb < -0.1f)
+                    recordHistory (HistoryEventType::released, notch.freq, -notch.targetDb,
+                                   notch.q, notch.id, notch.manual, notch.pinned);
+
                 notch.targetDb = 0.0f;
 
                 if (notch.gainDb > -0.1f)
@@ -1698,6 +1818,10 @@ void Engine::allocateNotch (int trackIndex, bool preliminary) noexcept
     if (notch.active && notch.track >= 0 && notch.track != trackIndex)
         tracks_[(size_t) notch.track].notch = -1;
 
+    if (notch.active && notch.track != trackIndex)
+        recordHistory (HistoryEventType::released, notch.freq, -notch.targetDb,
+                       notch.q, notch.id, notch.manual, notch.pinned);
+
     // Adaptive attenuation: cut only as deep as this resonance actually stands
     // out of the local floor, plus a small margin — or as deep as it is about
     // to, when the growth rate predicts it. A fixed maximum cut on a peak that
@@ -1736,6 +1860,9 @@ void Engine::allocateNotch (int trackIndex, bool preliminary) noexcept
         track.onsetTried = true;
         track.onsetFrame = frameCount_;
     }
+
+    recordHistory (preliminary ? HistoryEventType::onset : HistoryEventType::detected,
+                   notch.freq, depth, notch.q, notch.id, false, false, track.aiConfidence);
 }
 
 void Engine::freeNotch (int notchIndex) noexcept
@@ -1863,6 +1990,107 @@ int Engine::getSavedNotches (SavedNotch* out, int maxOut) const noexcept
     return 0;
 }
 
+void Engine::clearHistory()
+{
+    Command command;
+    command.type = Command::Type::clearHistory;
+    postCommand (command);
+}
+
+void Engine::recordHistory (HistoryEventType type, float freqHz, float depthDb, float q,
+                            uint32_t id, bool manual, bool pinned, float confidence) noexcept
+{
+    const uint32_t seq = historySeq_.load (std::memory_order_relaxed);
+    historySeq_.store (seq + 1, std::memory_order_release); // odd: writing
+
+    auto& event = history_[(size_t) historyWrite_];
+    event.timeSeconds = engineTimeSeconds_;
+    event.freqHz      = freqHz;
+    event.depthDb     = depthDb;
+    event.q           = q;
+    event.confidence  = confidence;
+    event.id          = id;
+    event.type        = type;
+    event.manual      = manual;
+    event.pinned      = pinned;
+
+    historyWrite_ = (historyWrite_ + 1) % kMaxHistory;
+    historyCount_ = std::min (historyCount_ + 1, kMaxHistory);
+
+    historySeq_.store (seq + 2, std::memory_order_release); // even: readable
+    historyRevision_.fetch_add (1, std::memory_order_release);
+}
+
+void Engine::clearHistoryNow() noexcept
+{
+    const uint32_t seq = historySeq_.load (std::memory_order_relaxed);
+    historySeq_.store (seq + 1, std::memory_order_release);
+
+    historyWrite_ = 0;
+    historyCount_ = 0;
+
+    historySeq_.store (seq + 2, std::memory_order_release);
+    historyRevision_.fetch_add (1, std::memory_order_release);
+}
+
+int Engine::getHistory (HistoryEvent* out, int maxOut) const noexcept
+{
+    if (out == nullptr || maxOut <= 0)
+        return 0;
+
+    for (int attempt = 0; attempt < 4; ++attempt)
+    {
+        const uint32_t s1 = historySeq_.load (std::memory_order_acquire);
+        if (s1 & 1u)
+            continue;
+
+        const int count = std::min (historyCount_, maxOut);
+        const int first = (historyWrite_ - historyCount_ + kMaxHistory) % kMaxHistory;
+        const int start = (first + historyCount_ - count) % kMaxHistory; // newest count
+
+        for (int i = 0; i < count; ++i)
+            out[i] = history_[(size_t) ((start + i) % kMaxHistory)];
+
+        const uint32_t s2 = historySeq_.load (std::memory_order_acquire);
+        if (s1 == s2)
+            return count;
+    }
+
+    return 0;
+}
+
+int Engine::getFilterState (SavedNotch* out, int maxOut) const noexcept
+{
+    if (out == nullptr || maxOut <= 0)
+        return 0;
+
+    for (int attempt = 0; attempt < 4; ++attempt)
+    {
+        const uint32_t s1 = snapshotSeq_.load (std::memory_order_acquire);
+        if (s1 & 1u)
+            continue;
+
+        const auto& snap = snapshot_[snapshotIndex_.load (std::memory_order_relaxed) ^ 1];
+        int count = 0;
+
+        for (int i = 0; i < snap.numNotches && count < maxOut; ++i)
+        {
+            out[count].freq    = snap.notchFreq[i];
+            out[count].q       = snap.notchQ[i];
+            out[count].depthDb = std::clamp (-snap.notchTarget[i], 0.0f, 36.0f);
+            out[count].pinned  = snap.notchPinned[i];
+            out[count].manual  = snap.notchManual[i];
+            ++count;
+        }
+
+        const uint32_t s2 = snapshotSeq_.load (std::memory_order_acquire);
+        if (s1 == s2)
+            return count;
+    }
+
+    return 0;
+}
+
 bool Engine::applyCommands() noexcept
 {
     bool changed = false;
@@ -1940,6 +2168,10 @@ bool Engine::applyCommands() noexcept
                     if (! n.active)
                         continue;
 
+                    if (n.targetDb < -0.1f)
+                        recordHistory (HistoryEventType::released, n.freq, -n.targetDb,
+                                       n.q, n.id, n.manual, n.pinned);
+
                     n.targetDb = 0.0f;
                     n.pinned   = false;
                     n.manual   = false;
@@ -1948,6 +2180,7 @@ bool Engine::applyCommands() noexcept
                     n.boostDb  = 0.0f;
                 }
 
+                recordHistory (HistoryEventType::cleared, 0.0f, 0.0f, 0.0f, 0, false, false);
                 clearing_ = true;
                 clearPending_.store (false, std::memory_order_release);
                 break;
@@ -1984,11 +2217,13 @@ bool Engine::applyCommands() noexcept
                     n.targetDb = -std::clamp (source.depthDb, 0.0f, 36.0f);
                     n.gainDb   = 0.0f;
                     n.levelDb  = -120.0f;
-                    n.pinned   = true;
+                    n.pinned   = source.pinned;
                     n.manual   = source.manual;
                     n.track    = -1;
                     n.coeffFreq = -1.0f;
                 }
+
+                recordHistory (HistoryEventType::restored, 0.0f, 0.0f, 0.0f, 0, false, false);
                 break;
             }
 
@@ -2017,6 +2252,9 @@ bool Engine::applyCommands() noexcept
                 n.coeffFreq = -1.0f;
                 n.state[0].reset();
                 n.state[1].reset();
+
+                recordHistory (HistoryEventType::manualAdded, n.freq, -n.targetDb,
+                               n.q, n.id, true, true);
                 break;
             }
 
@@ -2049,6 +2287,8 @@ bool Engine::applyCommands() noexcept
                     if (! n.active || n.id != command.id)
                         continue;
 
+                    recordHistory (HistoryEventType::removed, n.freq, -n.targetDb,
+                                   n.q, n.id, n.manual, n.pinned);
                     detachTrack (i);
                     n.track    = -1;
                     n.removed  = true;
@@ -2069,6 +2309,9 @@ bool Engine::applyCommands() noexcept
                         continue;
 
                     n.pinned = command.pinned;
+                    recordHistory (command.pinned ? HistoryEventType::pinned
+                                                  : HistoryEventType::unpinned,
+                                   n.freq, -n.targetDb, n.q, n.id, n.manual, n.pinned);
                     break;
                 }
                 break;
@@ -2077,9 +2320,22 @@ bool Engine::applyCommands() noexcept
             case Command::Type::pinAll:
             {
                 for (auto& n : notches_)
-                    if (n.active && ! n.removed)
-                        n.pinned = command.pinned;
+                {
+                    if (! n.active || n.removed || n.pinned == command.pinned)
+                        continue;
 
+                    n.pinned = command.pinned;
+                    recordHistory (command.pinned ? HistoryEventType::pinned
+                                                  : HistoryEventType::unpinned,
+                                   n.freq, -n.targetDb, n.q, n.id, n.manual, n.pinned);
+                }
+
+                break;
+            }
+
+            case Command::Type::clearHistory:
+            {
+                clearHistoryNow();
                 break;
             }
         }
@@ -2178,9 +2434,10 @@ int Engine::getNotchInfo (NotchInfo* out, int maxOut) const noexcept
 
         for (int i = 0; i < result; ++i)
         {
-            out[i].freq    = snap.notchFreq[i];
-            out[i].gainDb  = snap.notchGain[i];
-            out[i].levelDb = -120.0f;
+            out[i].freq     = snap.notchFreq[i];
+            out[i].gainDb   = snap.notchGain[i];
+            out[i].targetDb = snap.notchTarget[i];
+            out[i].levelDb  = -120.0f;
             out[i].q       = snap.notchQ[i];
             out[i].id      = snap.notchId[i];
             out[i].pinned  = snap.notchPinned[i];

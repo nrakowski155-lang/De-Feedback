@@ -1,6 +1,10 @@
 #include "PluginEditor.h"
 
+#include <algorithm>
 #include <cmath>
+
+#include "dsp/FeedbackHistory.h"
+#include "dsp/FilterListFile.h"
 
 using namespace defbui;
 
@@ -30,6 +34,514 @@ namespace
         return (float) (10.0 * std::log10 (std::max (mag2, 1.0e-12)));
     }
 }
+
+//==============================================================================
+// Filter manager and feedback history, shown in the spectrum area. The list is
+// a view: every action goes through the same engine commands as the spectrum,
+// so the audio thread never sees a direct edit.
+class ManagerPanel final : public juce::Component,
+                           private juce::ListBoxModel
+{
+public:
+    explicit ManagerPanel (DeFeedbackAudioProcessor& p) : processor (p)
+    {
+        addAndMakeVisible (filtersTitle);
+        addAndMakeVisible (historyTitle);
+
+        filtersTitle.setText ("FILTER MANAGER   #   FREQ   DEPTH   Q   TYPE   LOCK", juce::dontSendNotification);
+        filtersTitle.setFont (font (9.0f, true));
+        filtersTitle.setColour (juce::Label::textColourId, text);
+        historyTitle.setText ("FEEDBACK HISTORY", juce::dontSendNotification);
+        historyTitle.setFont (font (10.0f, true));
+        historyTitle.setColour (juce::Label::textColourId, text);
+
+        filterList.setModel (this);
+        filterList.setMultipleSelectionEnabled (true);
+        filterList.setRowHeight (19);
+        filterList.setColour (juce::ListBox::backgroundColourId, panelHi);
+        filterList.setColour (juce::ListBox::outlineColourId, stroke);
+        filterList.setOutlineThickness (1);
+        addAndMakeVisible (filterList);
+
+        historyView.setMultiLine (true, true);
+        historyView.setReadOnly (true);
+        historyView.setScrollbarsShown (true);
+        historyView.setCaretVisible (false);
+        historyView.setFont (font (9.5f));
+        historyView.setColour (juce::TextEditor::backgroundColourId, panelHi);
+        historyView.setColour (juce::TextEditor::textColourId, text.withAlpha (0.88f));
+        historyView.setColour (juce::TextEditor::outlineColourId, stroke);
+        addAndMakeVisible (historyView);
+
+        auto setup = [this] (juce::TextButton& b, const juce::String& tip)
+        {
+            b.setTooltip (tip);
+            addAndMakeVisible (b);
+        };
+
+        setup (duplicateButton, "Copy the selected filters with a small frequency offset.");
+        setup (lockButton, "Freeze or release the selected filters.");
+        setup (deleteButton, "Remove the selected filters with a short fade.");
+        setup (sortButton, "Sort the list by frequency.");
+        setup (undoButton, "Undo the last filter edit.");
+        setup (redoButton, "Redo the last undone filter edit.");
+        setup (exportFiltersButton, "Save the fixed filters as a room profile (CSV).");
+        setup (importFiltersButton, "Load a room profile from CSV and make its filters fixed.");
+        setup (csvButton, "Export the feedback history as CSV.");
+        setup (jsonButton, "Export the feedback history as JSON.");
+        setup (clearHistoryButton, "Clear the feedback history.");
+
+        duplicateButton.onClick = [this] { duplicateSelected(); };
+        lockButton.onClick      = [this] { lockSelected(); };
+        deleteButton.onClick    = [this] { deleteSelected(); };
+        sortButton.onClick      = [this] { sortDescending = ! sortDescending; refresh(); };
+        undoButton.onClick      = [this] { undoLast(); };
+        redoButton.onClick      = [this] { redoLast(); };
+        exportFiltersButton.onClick = [this] { exportFilters(); };
+        importFiltersButton.onClick = [this] { importFilters(); };
+        csvButton.onClick  = [this] { exportHistory (false); };
+        jsonButton.onClick = [this] { exportHistory (true); };
+        clearHistoryButton.onClick = [this] { processor.getEngine().clearHistory(); };
+
+        setOpaque (false);
+    }
+
+    ~ManagerPanel() override
+    {
+        filterList.setModel (nullptr);
+    }
+
+    void refresh()
+    {
+        if (! isVisible())
+            return;
+
+        std::vector<defb::NotchInfo> next (defb::Engine::kMaxNotches);
+        const int count = processor.getEngine().getNotchInfo (next.data(), (int) next.size());
+        next.resize ((size_t) count);
+
+        if (sortDescending)
+            std::sort (next.begin(), next.end(), [] (const auto& a, const auto& b)
+                       { return a.freq > b.freq; });
+        else
+            std::sort (next.begin(), next.end(), [] (const auto& a, const auto& b)
+                       { return a.freq < b.freq; });
+
+        bool changed = next.size() != rows.size();
+
+        if (! changed)
+            for (size_t i = 0; i < next.size(); ++i)
+                changed = changed || next[i].id != rows[i].id
+                                  || std::abs (next[i].freq - rows[i].freq) > 0.05f
+                                  || std::abs (next[i].targetDb - rows[i].targetDb) > 0.05f
+                                  || std::abs (next[i].q - rows[i].q) > 0.01f
+                                  || next[i].pinned != rows[i].pinned
+                                  || next[i].manual != rows[i].manual;
+
+        if (changed)
+        {
+            const auto keep = selectedIds();
+            rows = std::move (next);
+            filterList.updateContent();
+
+            for (uint32_t id : keep)
+                for (int i = 0; i < (int) rows.size(); ++i)
+                    if (rows[(size_t) i].id == id)
+                        filterList.selectRow (i, true, false);
+        }
+
+        const uint32_t revision = processor.getEngine().getHistoryRevision();
+
+        if (revision != lastHistoryRevision)
+        {
+            lastHistoryRevision = revision;
+            rebuildHistoryText();
+        }
+
+        updateButtons();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto area = getLocalBounds().toFloat();
+        g.setColour (panel);
+        g.fillRoundedRectangle (area, 10.0f);
+        g.setColour (stroke.withAlpha (0.85f));
+        g.drawRoundedRectangle (area.reduced (0.5f), 10.0f, 1.0f);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (10, 8);
+        const int titleH = 18;
+        const int buttonH = 24;
+        const int gap = 4;
+        const int leftW = (area.getWidth() * 53) / 100;
+
+        auto left  = area.removeFromLeft (leftW);
+        auto right = area;
+        left.removeFromRight (gap);
+
+        filtersTitle.setBounds (left.removeFromTop (titleH));
+        auto leftButtons = left.removeFromBottom (buttonH);
+        left.removeFromBottom (gap);
+        filterList.setBounds (left);
+
+        historyTitle.setBounds (right.removeFromTop (titleH));
+        auto rightButtons = right.removeFromBottom (buttonH);
+        right.removeFromBottom (gap);
+        historyView.setBounds (right);
+
+        const int n = 8;
+        const int bw = (leftButtons.getWidth() - (n - 1) * 2) / n;
+        juce::TextButton* buttons[] = { &duplicateButton, &lockButton, &deleteButton, &sortButton,
+                                        &undoButton, &redoButton, &exportFiltersButton, &importFiltersButton };
+
+        for (int i = 0; i < n; ++i)
+            buttons[i]->setBounds (leftButtons.getX() + i * (bw + 2), leftButtons.getY(), bw, buttonH);
+
+        const int hb = (rightButtons.getWidth() - 2 * gap) / 3;
+        csvButton.setBounds (rightButtons.getX(), rightButtons.getY(), hb, buttonH);
+        jsonButton.setBounds (rightButtons.getX() + hb + gap, rightButtons.getY(), hb, buttonH);
+        clearHistoryButton.setBounds (rightButtons.getX() + 2 * (hb + gap), rightButtons.getY(), hb, buttonH);
+    }
+
+private:
+    int getNumRows() override { return (int) rows.size(); }
+
+    void paintListBoxItem (int rowNumber, juce::Graphics& g, int width, int height,
+                           bool rowIsSelected) override
+    {
+        if (rowNumber < 0 || rowNumber >= (int) rows.size())
+            return;
+
+        const auto& n = rows[(size_t) rowNumber];
+
+        g.fillAll (rowIsSelected ? accent.withAlpha (0.20f)
+                                 : (rowNumber % 2 ? panelHi.brighter (0.015f) : panelHi));
+        g.setFont (font (9.0f));
+        g.setColour (rowIsSelected ? text : muted.brighter (0.25f));
+
+        const float depth = std::abs (n.targetDb) > 0.01f ? std::abs (n.targetDb) : std::abs (n.gainDb);
+        const int   c0 = 6;
+        const int   c1 = width * 20 / 100;
+        const int   c2 = width * 42 / 100;
+        const int   c3 = width * 56 / 100;
+        const int   c4 = width * 70 / 100;
+        const int   c5 = width * 84 / 100;
+
+        g.drawText ("#" + juce::String (n.id), c0, 0, c1 - c0, height, juce::Justification::centredLeft, false);
+        g.drawText (juce::String (n.freq, n.freq >= 1000.0f ? 1 : 0) + " Hz",
+                    c1, 0, c2 - c1, height, juce::Justification::centredLeft, false);
+        g.drawText (juce::String (-depth, 1) + " dB", c2, 0, c3 - c2, height,
+                    juce::Justification::centredLeft, false);
+        g.drawText ("Q" + juce::String (n.q, 0), c3, 0, c4 - c3, height,
+                    juce::Justification::centredLeft, false);
+        g.drawText (n.manual ? "MAN" : "AUTO", c4, 0, c5 - c4, height,
+                    juce::Justification::centredLeft, false);
+        g.drawText (n.pinned ? "LOCK" : "FREE", c5, 0, width - c5 - 4, height,
+                    juce::Justification::centredLeft, false);
+    }
+
+    void selectedRowsChanged (int) override { updateButtons(); }
+
+    std::vector<uint32_t> selectedIds() const
+    {
+        std::vector<uint32_t> ids;
+        const auto selected = filterList.getSelectedRows();
+
+        for (int i = 0; i < selected.size(); ++i)
+        {
+            const int row = selected[i];
+            if (row >= 0 && row < (int) rows.size())
+                ids.push_back (rows[(size_t) row].id);
+        }
+
+        return ids;
+    }
+
+    void updateButtons()
+    {
+        const int selected = filterList.getSelectedRows().size();
+        const bool hasSelection = selected > 0;
+
+        duplicateButton.setEnabled (hasSelection);
+        lockButton.setEnabled (hasSelection);
+        deleteButton.setEnabled (hasSelection);
+        undoButton.setEnabled (! undoStack.empty());
+        redoButton.setEnabled (! redoStack.empty());
+        exportFiltersButton.setEnabled (! rows.empty());
+    }
+
+    void duplicateSelected()
+    {
+        const auto ids = selectedIds();
+        if (ids.empty())
+            return;
+
+        pushUndo();
+
+        for (uint32_t id : ids)
+            for (const auto& n : rows)
+                if (n.id == id)
+                {
+                    const float depth = std::abs (n.targetDb) > 0.01f ? std::abs (n.targetDb)
+                                                                     : std::abs (n.gainDb);
+                    processor.getEngine().addManualNotch (std::clamp (n.freq * 1.03f, 20.0f, 20000.0f),
+                                                          n.q, std::max (3.0f, depth));
+                }
+    }
+
+    void lockSelected()
+    {
+        const auto ids = selectedIds();
+        if (ids.empty())
+            return;
+
+        bool allPinned = true;
+        for (const auto& n : rows)
+            if (std::find (ids.begin(), ids.end(), n.id) != ids.end())
+                allPinned = allPinned && n.pinned;
+
+        pushUndo();
+
+        for (uint32_t id : ids)
+            processor.getEngine().setNotchPinned (id, ! allPinned);
+    }
+
+    void deleteSelected()
+    {
+        const auto ids = selectedIds();
+        if (ids.empty())
+            return;
+
+        pushUndo();
+
+        for (uint32_t id : ids)
+            processor.getEngine().removeNotch (id);
+    }
+
+    // Undo/Redo manages the fixed filter set. Dynamic notches are transient
+    // detector state; restoring an unpinned notch without its track would leave
+    // a filter that can never release. getSavedNotches returns exactly the
+    // filters that belong to the session.
+    std::vector<defb::SavedNotch> captureFilters() const
+    {
+        defb::SavedNotch saved[defb::Engine::kMaxNotches] {};
+        const int count = processor.getEngine().getSavedNotches (saved, defb::Engine::kMaxNotches);
+        return { saved, saved + count };
+    }
+
+    void pushUndo()
+    {
+        undoStack.push_back (captureFilters());
+        if (undoStack.size() > 20)
+            undoStack.erase (undoStack.begin());
+        redoStack.clear();
+        updateButtons();
+    }
+
+    void undoLast()
+    {
+        if (undoStack.empty())
+            return;
+
+        redoStack.push_back (captureFilters());
+        const auto state = undoStack.back();
+        undoStack.pop_back();
+        processor.getEngine().restoreNotches (state.data(), (int) state.size());
+        updateButtons();
+    }
+
+    void redoLast()
+    {
+        if (redoStack.empty())
+            return;
+
+        undoStack.push_back (captureFilters());
+        const auto state = redoStack.back();
+        redoStack.pop_back();
+        processor.getEngine().restoreNotches (state.data(), (int) state.size());
+        updateButtons();
+    }
+
+    void rebuildHistoryText()
+    {
+        defb::HistoryEvent events[defb::Engine::kMaxHistory] {};
+        const int count = processor.getEngine().getHistory (events, defb::Engine::kMaxHistory);
+        juce::String text;
+
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& e = events[i];
+            text << juce::String (e.timeSeconds, 2).paddedLeft (' ', 7) << " s  "
+                 << juce::String (defb::historyEventName (e.type)).paddedRight (' ', 11)
+                 << (e.freqHz > 0.0f ? juce::String (e.freqHz, 1).paddedLeft (' ', 7) : juce::String ("      -").paddedLeft (' ', 7))
+                 << " Hz  ";
+
+            if (e.depthDb > 0.0f)
+                text << juce::String (-e.depthDb, 1).paddedLeft (' ', 6) << " dB";
+            else
+                text << "        ";
+
+            if (e.q > 0.0f)
+                text << "  Q" << juce::String (e.q, 1);
+
+            text << "\n";
+        }
+
+        if (text.isEmpty())
+            text = "No events yet.\nFeedback detections, releases and manual edits appear here.";
+
+        historyView.setText (text, false);
+        historyView.moveCaretToEnd();
+    }
+
+    void exportHistory (bool json)
+    {
+        defb::HistoryEvent events[defb::Engine::kMaxHistory] {};
+        const int count = processor.getEngine().getHistory (events, defb::Engine::kMaxHistory);
+
+        if (count == 0)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                                    "Feedback History", "The history is empty.");
+            return;
+        }
+
+        const auto file = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                              .getChildFile (json ? "De-Feedback-History.json"
+                                                  : "De-Feedback-History.csv");
+
+        auto chooser = std::make_shared<juce::FileChooser> ("Export feedback history", file,
+                                                           json ? "*.json" : "*.csv");
+        juce::Component::SafePointer<ManagerPanel> safe (this);
+
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode
+                                | juce::FileBrowserComponent::canSelectFiles
+                                | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [safe, chooser, json, count, events] (const juce::FileChooser& fc)
+                              {
+                                  if (safe == nullptr)
+                                      return;
+
+                                  const auto target = fc.getResult();
+                                  if (target == juce::File())
+                                      return;
+
+                                  const auto text = json ? defb::historyToJson (events, count)
+                                                         : defb::historyToCsv (events, count);
+
+                                  if (! target.replaceWithText (juce::String (text)))
+                                      juce::AlertWindow::showMessageBoxAsync (
+                                          juce::MessageBoxIconType::WarningIcon, "Export failed",
+                                          "Could not write " + target.getFullPathName());
+                              });
+    }
+
+    void exportFilters()
+    {
+        // A room profile is the fixed (ring-out) set, not the transient detector
+        // state. Dynamic notches are re-learned in the room and would pollute a
+        // profile that is loaded in another venue.
+        defb::SavedNotch filters[defb::Engine::kMaxNotches] {};
+        const int count = processor.getEngine().getSavedNotches (filters, defb::Engine::kMaxNotches);
+
+        if (count == 0)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                                    "Filter Manager",
+                                                    "There are no fixed filters. Lock a filter first, then save the room profile.");
+            return;
+        }
+
+        const auto file = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory)
+                              .getChildFile ("De-Feedback-Filters.csv");
+
+        auto chooser = std::make_shared<juce::FileChooser> ("Export filter list", file, "*.csv");
+        juce::Component::SafePointer<ManagerPanel> safe (this);
+
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode
+                                | juce::FileBrowserComponent::canSelectFiles
+                                | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [safe, chooser, count, filters] (const juce::FileChooser& fc)
+                              {
+                                  if (safe == nullptr)
+                                      return;
+
+                                  const auto target = fc.getResult();
+                                  if (target == juce::File())
+                                      return;
+
+                                  if (! target.replaceWithText (juce::String (defb::filtersToCsv (filters, count))))
+                                      juce::AlertWindow::showMessageBoxAsync (
+                                          juce::MessageBoxIconType::WarningIcon, "Export failed",
+                                          "Could not write " + target.getFullPathName());
+                              });
+    }
+
+    void importFilters()
+    {
+        auto chooser = std::make_shared<juce::FileChooser> (
+            "Import filter list", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory),
+            "*.csv");
+        juce::Component::SafePointer<ManagerPanel> safe (this);
+
+        chooser->launchAsync (juce::FileBrowserComponent::openMode
+                                | juce::FileBrowserComponent::canSelectFiles,
+                              [safe, chooser] (const juce::FileChooser& fc)
+                              {
+                                  if (safe == nullptr)
+                                      return;
+
+                                  const auto source = fc.getResult();
+                                  if (source == juce::File())
+                                      return;
+
+                                  defb::SavedNotch filters[defb::Engine::kMaxNotches] {};
+                                  const int count = defb::filtersFromCsv (source.loadFileAsString().toStdString(),
+                                                                         filters, defb::Engine::kMaxNotches);
+
+                                  if (count <= 0)
+                                  {
+                                      juce::AlertWindow::showMessageBoxAsync (
+                                          juce::MessageBoxIconType::WarningIcon, "Import failed",
+                                          "No valid filters found in " + source.getFileName());
+                                      return;
+                                  }
+
+                                  // A filter list is a room/ring-out profile: every
+                                  // imported filter is fixed and survives a reload.
+                                  for (int i = 0; i < count; ++i)
+                                      filters[i].pinned = true;
+
+                                  safe->pushUndo();
+                                  safe->processor.getEngine().restoreNotches (filters, count);
+                              });
+    }
+
+    DeFeedbackAudioProcessor& processor;
+    juce::Label filtersTitle;
+    juce::Label historyTitle;
+    juce::ListBox filterList;
+    juce::TextEditor historyView;
+    juce::TextButton duplicateButton { "DUP" };
+    juce::TextButton lockButton { "LOCK" };
+    juce::TextButton deleteButton { "DEL" };
+    juce::TextButton sortButton { "SORT" };
+    juce::TextButton undoButton { "UNDO" };
+    juce::TextButton redoButton { "REDO" };
+    juce::TextButton exportFiltersButton { "EXP" };
+    juce::TextButton importFiltersButton { "IMP" };
+    juce::TextButton csvButton { "CSV" };
+    juce::TextButton jsonButton { "JSON" };
+    juce::TextButton clearHistoryButton { "CLEAR" };
+
+    std::vector<defb::NotchInfo> rows;
+    std::vector<std::vector<defb::SavedNotch>> undoStack, redoStack;
+    uint32_t lastHistoryRevision = 0;
+    bool sortDescending = false;
+};
 
 //==============================================================================
 DeFeedbackLookAndFeel::DeFeedbackLookAndFeel()
@@ -689,6 +1201,14 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
     statusLabel.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (statusLabel);
 
+    manager = std::make_unique<ManagerPanel> (p);
+    addChildComponent (*manager);
+
+    managerButton.setClickingTogglesState (true);
+    managerButton.setTooltip ("Open the filter manager and the feedback history.");
+    managerButton.onClick = [this] { setManagerVisible (managerButton.getToggleState()); };
+    addAndMakeVisible (managerButton);
+
     setResizable (true, true);
     setResizeLimits (672, 464, 1680, 1160);
     if (auto* constrainer = getConstrainer())
@@ -702,6 +1222,7 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
 DeFeedbackAudioProcessorEditor::~DeFeedbackAudioProcessorEditor()
 {
     stopTimer();
+    manager.reset();
     setLookAndFeel (nullptr);
 }
 
@@ -774,8 +1295,10 @@ void DeFeedbackAudioProcessorEditor::resized()
     const float h = (float) getHeight();
     const float u = w / 840.0f;
 
-    spectrum.setBounds (juce::Rectangle<float> (24.0f * u, 84.0f * u,
-                                                w - 48.0f * u, 264.0f * u).toNearestInt());
+    const auto spectrumBounds = juce::Rectangle<float> (24.0f * u, 84.0f * u,
+                                                        w - 48.0f * u, 264.0f * u).toNearestInt();
+    spectrum.setBounds (spectrumBounds);
+    manager->setBounds (spectrumBounds);
 
     // main knob row
     const float top   = 362.0f * u;
@@ -838,6 +1361,9 @@ void DeFeedbackAudioProcessorEditor::resized()
     for (int i = 0; i < 5; ++i)
         modeButtons[i].setBounds (juce::Rectangle<float> (startX + (float) i * (bw + modeGap),
                                                           26.0f * u, bw, bh).toNearestInt());
+
+    managerButton.setBounds (juce::Rectangle<float> (startX - 78.0f * u, 26.0f * u,
+                                                      72.0f * u, bh).toNearestInt());
 }
 
 void DeFeedbackAudioProcessorEditor::timerCallback()
@@ -845,8 +1371,29 @@ void DeFeedbackAudioProcessorEditor::timerCallback()
     updateModeButtons();
     updateStatus();
     updateLockButton();
-    spectrum.refresh();
+    if (spectrum.isVisible())
+        spectrum.refresh();
+
+    if (manager != nullptr && manager->isVisible())
+        manager->refresh();
 }
+
+void DeFeedbackAudioProcessorEditor::setManagerVisible (bool visible)
+{
+    if (managerButton.getToggleState() != visible)
+        managerButton.setToggleState (visible, juce::dontSendNotification);
+
+    spectrum.setVisible (! visible);
+
+    if (manager != nullptr)
+    {
+        manager->setVisible (visible);
+
+        if (visible)
+            manager->refresh();
+    }
+}
+
 
 void DeFeedbackAudioProcessorEditor::updateLockButton()
 {

@@ -6,14 +6,17 @@ Version 1.2.0, Kanal `latest` (Rolling-Release).
 
 | Kriterium | Nachweis |
 | --- | --- |
-| DSP-Korpus ohne Fehler | 136 Checks, 0 Fehler |
+| DSP-Korpus ohne Fehler | 171 Checks, 0 Fehler |
 | Bekannter Fehlalarm G13 | behoben, Regressionstest im Korpus |
 | Geschlossener Kreis stabil | 0,000 vs. 0,252, Spitze nicht erhöht |
 | Reaktion < 150 ms | 70 ms gemessen |
 | Echtzeit-Regeln | Code-Durchsicht, keine Allokation/Sperre im Callback |
 | Zustand/Presets | State-Roundtrip-Tests grün, 18 Werkspresets |
 | Neuronales Modell | trainiert, eingebettet, C++ = PyTorch (1,8e-7) |
-| Modell-Ablation | F1 1,00 / FPR 0,00 auf 32 Engine-Patches |
+| Modell-Ablation | F1 1,00 / FPR 0,00 auf 32 Engine-Patches (48 kHz) |
+| KI bei 96/192 kHz | Patch 1,365 s und 42,7-ms-FFT normiert; F1 1,00 / FPR 0,00 auf 12 Patches je Rate |
+| Filter Manager / Feedback History | implementiert; CSV-Roundtrip und History-Serializer getestet, GUI nicht gerendert |
+| Raumprofile | CSV-Dateien über EXP/IMP; keine Profilbibliothek, GUI nicht gerendert |
 | Installer/Uninstaller | vorhanden, in der CI gebaut (macOS) |
 
 ## Blocker (extern)

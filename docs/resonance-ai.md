@@ -10,7 +10,7 @@ diesem Workspace reproduzierbar waren.
 | Bereich | Status |
 |---|---|
 | AU/VST3-Plugin (JUCE 8.0.9, C++20, Logic) | implementiert, macOS-Build in CI |
-| DSP-Engine (Dual-FFT, 24 Notches, Auto-Q, adaptive Tiefe) | implementiert, **136 Checks grün** |
+| DSP-Engine (Dual-FFT, 24 Notches, Auto-Q, adaptive Tiefe) | implementiert, **171 Checks grün** |
 | AI-Vertrag (64 × 256 Patch, Bandmaske, Lock-free-Queue) | implementiert, **getestet** |
 | Built-in-Maskenmodell (Fallback ohne Core ML) | implementiert, **getestet** |
 | Core-ML-Bridge (FP16, CPU/NE/All, Warm-up, Fallback) | implementiert, **nicht kompiliert** (macOS-only) |
@@ -28,7 +28,7 @@ Eingang ─┬─► 2048-FFT, Hop 256 ─► Spektralboden ─► Peaks ─► 
          │                                                  ├─► Frequenz (≈0,3 Hz)
          │                                                  └─► Breite ─► Auto-Q
          │
-         │   64×256-Patch (Seqlock) ─► AI-Worker ─► Core ML / Built-in
+         │   64×256-Patch (Seqlock) ─► AI-Worker ─► Core ML / ResonanceNet-S / Built-in
          │                                  │
          │                                  └─► Bandmaske (SPSC-Queue)
          │                                                  │
@@ -61,7 +61,8 @@ Der Audio-Thread:
 | Worker-Thread, kein RT-Zugriff | `AiWorkerThread` in `PluginProcessor.cpp` | Code-Review |
 | Fallback bei Verzögerung/Ausfall | Maske > 500 ms ⇒ reiner DSP | Masken-/Status-Test |
 | Modell vor Audio laden/wärmen | Laden im Konstruktor, Warm-up im Bridge-Load | Code-Review |
-| Mono/Stereo, 44,1–96 kHz | Busse, `prepare(sampleRate)` | 44,1/48/96 kHz in Tests |
+| Mono/Stereo, 44,1–192 kHz | Busse, `prepare(sampleRate)` | 44,1/48/96/192 kHz in Tests |
+| KI-Patch zeitlich/fft-normiert | Dezimierung 1/2/4, AI-FFT 2048/4096/8192 | F1 1,00/FPR 0,00 bei 96/192 kHz |
 | 32-bit Float | JUCE-Pfad | – |
 | Kein Kopieren von Konkurrenzsoftware | eigene DSP-/ML-Implementierung | – |
 
@@ -70,13 +71,15 @@ Der Audio-Thread:
 > was 64 Frames entspräche. Implementiert ist die Tensorform **64 × 256**, weil
 > sie zu Hop 256 und dem 2048er-Fenster passt; das Modell sieht damit gut eine
 > Sekunde Vorgeschichte, was gehaltene Gesangsnoten von Feedback unterscheidbar
-> macht.
+> macht. Bei 96/192 kHz werden die AI-Frames dezimiert und die AI-FFT auf
+> 4096/8192 verlängert, damit dieses Fenster **rate-unabhängig** 1,37 s bzw.
+> 42,7 ms bleibt.
 
 ## 4. Gemessene Werte (dieser Workspace)
 
 | Messung | Wert |
 |---|---|
-| DSP- und Modelltests | 136 Checks, 0 Fehler |
+| DSP- und Modelltests | 171 Checks, 0 Fehler |
 | ResonanceNet-S Parameter | 104 609 (float32, ca. 0,42 MB) |
 | Inferenz (2 vCPU, `-O2`) | 8,30 ms/Patch |
 | C++ vs. PyTorch | max. Abweichung 1,79e-7 |
@@ -86,9 +89,10 @@ Der Audio-Thread:
 | Demo-Absenkung (Depth 18, Auto-Q, WIDTH 16) | 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz |
 | Demo-Notch-Frequenzen | 639,54 / 1180,13 / 1729,75 Hz (dazu eine Resonanz bei 904,51 Hz) |
 | Notch-Q (reiner Howl) | 16,0 bei WIDTH 16; bis 80 bei WIDTH 80 |
-| Patch | 64 × 256 float32 = 64 KB, Revision alle ~85 ms |
+| Patch | 64 × 256 float32 = 64 KB, Veröffentlichung ~10,7 ms; Worker-Poll 15 ms |
 | Modellparameter (großer Core-ML-Pfad) | 1 210 513 (Konstruktion, `training/model.py`) |
 | Trainingsdaten | 1500/250/400 Patches, Erzeugung 400,8 s, Werte 0…1 |
+| Hochrate 96/192 kHz | F1 1,00/FPR 0,00 auf je 12 Engine-Patches; 15,8×/7,6× Echtzeit |
 | Training | 34 Epochen, 86,7 s, bestes Val-Loss 0,1038 |
 
 Nicht gemessen: Core-ML-Inferenz des großen Modells, Speicherbedarf,

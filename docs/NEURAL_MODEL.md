@@ -1,6 +1,6 @@
 # ResonanceNet-S – trainiertes neuronales Netz
 
-Stand: 2026-12-12. Dieses Dokument beschreibt das Modell, das **tatsächlich im
+Stand: 2026-12-13. Dieses Dokument beschreibt das Modell, das **tatsächlich im
 Plugin läuft**, seine Herkunft, das Training und die gemessenen Ergebnisse.
 Zielwerte sind als Ziel markiert; alle anderen Zahlen sind in dieser
 Linux-VM mit 2 Kernen gemessen.
@@ -55,6 +55,32 @@ Lineare Köpfe
 * **Multi-Task:** Bandmaske für die Frequenzlokalisierung, Clip-Kopf für die
   Patch-Entscheidung. Der DSP nutzt die Bandmaske; der Clip-Wert dient der
   Diagnose und der Ablationsmessung.
+
+### Sample-Rate-Verhalten
+
+Das Training läuft bei 48 kHz mit 2048-Punkte-FFT und 256-Sample-Hop. Damit
+sich das Modell bei 96 und 192 kHz nicht ein kürzeres Zeitfenster ansieht,
+normiert die Engine beide Größen auf die Trainingsbedingungen:
+
+| Host-Rate | Analyse-Hop | AI-Frame-Dezimierung | AI-FFT | Patch-Fenster |
+| --- | --- | --- | --- | --- |
+| 44,1/48 kHz | 256 Samples | 1 | 2048 | 1,365 s (48 kHz) |
+| 88,2/96 kHz | 256 Samples | 2 | 4096 | 1,365 s |
+| 176,4/192 kHz | 256 Samples | 4 | 8192 | 1,365 s |
+
+* Die **Frame-Dezimierung** schreibt nur jeden 2. bzw. 4. Analyseframe in den
+  Patch. Der Patch bleibt damit 256 × 5,33 ms lang; die Detektion selbst läuft
+  unverändert mit ihrer nativen Frame-Rate.
+* Die **AI-FFT** wird mit der Rate größer (2048 → 4096 → 8192), damit das
+  Analysefenster bei ~42,7 ms bleibt und die Mel-Bänder die gleiche Breite
+  sehen wie im Training. Der Detektor behält seine schnelle 2048-FFT.
+* Der Patch wird weiterhin etwa alle 10,7 ms veröffentlicht; die Inferenz
+  bleibt im Worker.
+
+Gemessen mit echten Engine-Patches (je 6 positiv, 6 negativ) bei 96 und
+192 kHz: Band-F1 **1,00**, FPR **0,00**; die Analyse läuft mit **15,8×** bzw.
+**7,6×** Echtzeit auf 2 vCPUs. Das ist ein kleiner synthetischer Korpus; die
+Aussage gilt für diese Signale, nicht für reale Bühnen.
 
 ## 3. Trainingsdaten
 
@@ -198,3 +224,7 @@ ist git-ignoriert.
    trainiertes `.mlmodelc` installiert ist. Es ist nicht Teil dieses Laufs.
 6. **Kein echter Hörtest.** Die Klangwirkung auf Stimme und Gesang wurde nicht
    von Menschen bewertet; die DSP-Tests prüfen nur messbare Größen.
+7. **Hochraten-Test ist klein.** Die 96/192-kHz-Ablation nutzt 12 Patches pro
+   Rate. Sie belegt die Normierung, ersetzt aber keinen Feldsatz. Bei 44,1 kHz
+   ist das Patch-Fenster rund 9 % länger als im Training (1,49 s), weil die
+   Frame-Dezimierung ganzzahlig ist.

@@ -46,9 +46,10 @@ struct Parameters
 
 struct NotchInfo
 {
-    float freq    = 0.0f;
-    float gainDb  = 0.0f;
-    float levelDb = -120.0f;
+    float freq     = 0.0f;
+    float gainDb   = 0.0f;
+    float targetDb = 0.0f;   // design depth while the gain is still ramping
+    float levelDb  = -120.0f;
     float q       = 16.0f;
     uint32_t id   = 0;       // stable while the notch lives
     bool  pinned  = false;   // fixed filter: no retune, no release, no stealing
@@ -65,6 +66,52 @@ struct SavedNotch
     bool  pinned  = true;
     bool  manual  = false;
 };
+
+// One line in the feedback history. Times are engine time, not wall clock, so
+// an offline render and a live session produce the same log.
+enum class HistoryEventType : uint8_t
+{
+    detected = 0,   // automatic notch engaged after full evidence
+    onset,          // shallow, wide early cut while a howl is building
+    released,       // automatic notch removed again
+    manualAdded,    // user placed a filter
+    removed,        // user removed a filter
+    pinned,         // user locked a filter
+    unpinned,       // user released a lock
+    cleared,        // CLEAR released the whole set
+    restored        // host state, preset or import replaced the set
+};
+
+struct HistoryEvent
+{
+    double           timeSeconds = 0.0;
+    float            freqHz      = 0.0f;
+    float            depthDb     = 0.0f;
+    float            q           = 16.0f;
+    float            confidence  = 0.0f; // AI confidence at detection, if any
+    uint32_t         id          = 0;
+    HistoryEventType type        = HistoryEventType::detected;
+    bool             manual      = false;
+    bool             pinned      = false;
+};
+
+inline const char* historyEventName (HistoryEventType type) noexcept
+{
+    switch (type)
+    {
+        case HistoryEventType::detected:    return "detected";
+        case HistoryEventType::onset:       return "onset";
+        case HistoryEventType::released:    return "released";
+        case HistoryEventType::manualAdded: return "manual-added";
+        case HistoryEventType::removed:     return "removed";
+        case HistoryEventType::pinned:      return "pinned";
+        case HistoryEventType::unpinned:    return "unpinned";
+        case HistoryEventType::cleared:     return "cleared";
+        case HistoryEventType::restored:    return "restored";
+    }
+
+    return "unknown";
+}
 
 struct AiState
 {
@@ -117,6 +164,8 @@ public:
     static constexpr int kPatchSize   = ai::kPatchSize;
     static constexpr int kMaxTracks   = 32;
     static constexpr int kMaxNotches  = 24;
+    static constexpr int kMaxHistory  = 256;
+    static constexpr int kAiMaxFft    = 8192;
     static constexpr int kDisplayBins = 1024;
     static constexpr int kConfirmEvery = 2;            // ~11 ms at 48 kHz: exact
                                                        // frequency and Q early
@@ -178,6 +227,17 @@ public:
     void lockAllNotches (bool locked);
     void restoreNotches (const SavedNotch* notches, int count);
     int  getSavedNotches (SavedNotch* out, int maxOut) const noexcept;
+    int  getFilterState (SavedNotch* out, int maxOut) const noexcept;
+
+    // ---- feedback history (audio thread writes, UI reads) ------------------
+    // Events survive mode changes but not prepare()/reset(). getHistory returns
+    // the newest events, oldest first, so a text view can append at the bottom.
+    int      getHistory (HistoryEvent* out, int maxOut) const noexcept;
+    uint32_t getHistoryRevision() const noexcept
+    {
+        return historyRevision_.load (std::memory_order_acquire);
+    }
+    void clearHistory();
 
     int  getNotchInfo (NotchInfo* out, int maxOut) const noexcept;
     int  getNumNotches() const noexcept;
@@ -189,6 +249,17 @@ public:
     // Spectrum snapshot for the editor (dB, 0 .. kDisplayBins-1).
     int   getDisplaySpectrum (float* out, int maxBins, float* floorOut = nullptr) const noexcept;
     float getDisplaySampleRate() const noexcept { return (float) sampleRate_; }
+
+    // The patch ring always covers about 1.37 s, independent of the host rate:
+    // the AI frames are decimated at 96/192 kHz instead of shortening the
+    // trained 64-frame window. Exposed for the regression test.
+    float getAiPatchWindowSeconds() const noexcept
+    {
+        return (float) ((double) (kPatchFrames * aiDecimation_ * kHop) / sampleRate_);
+    }
+
+    int getAiFrameDecimation() const noexcept { return aiDecimation_; }
+    int getAiFftSize() const noexcept { return aiFftSize_; }
     static float displayBinToFreq (int bin, double sampleRate) noexcept
     {
         return (float) ((double) bin * sampleRate / (double) kFftSize);
@@ -295,7 +366,8 @@ private:
             remove,
             pin,
             pinAll,
-            restore
+            restore,
+            clearHistory
         };
 
         Type     type    = Type::clear;
@@ -314,9 +386,12 @@ private:
     bool  applyCommands() noexcept; // audio thread only; true if state changed
     float depthBasisDb (const Track& track) const noexcept;
     void refineTracks() noexcept;
-    void fillPatchFrame() noexcept;
-    void publishPatch() noexcept;
-    void absorbAiMasks() noexcept;
+        void  fillPatchFrame() noexcept;
+    void  publishPatch() noexcept;
+    void  absorbAiMasks() noexcept;
+    void  recordHistory (HistoryEventType type, float freqHz, float depthDb, float q,
+                         uint32_t id, bool manual, bool pinned, float confidence = 0.0f) noexcept;
+    void  clearHistoryNow() noexcept;
     void allocateNotch (int trackIndex, bool preliminary) noexcept;
     void freeNotch (int notchIndex) noexcept;
     void publishSnapshot() noexcept;
@@ -349,6 +424,23 @@ private:
     std::array<float, kFineSize> imFine2_ {};
     std::array<float, kFineBins> fineDb_ {};
 
+    // The AI input needs the same time and frequency resolution at every host
+    // rate. At 96 kHz the normal 2048-point window is only 21 ms; the AI patch
+    // therefore uses 4096 points (8192 at 192 kHz) with its own history.
+    std::array<float, kAiMaxFft> aiWindow_ {};
+    std::array<float, kAiMaxFft> aiHist_ {};
+    std::array<float, kAiMaxFft> aiHistR_ {};
+    std::array<float, kAiMaxFft> aiRe_ {};
+    std::array<float, kAiMaxFft> aiIm_ {};
+    std::array<float, kAiMaxFft> aiRe2_ {};
+    std::array<float, kAiMaxFft> aiIm2_ {};
+    std::array<float, kAiMaxFft / 2 + 1> aiDb_ {};
+    std::array<int, kNumBands> aiBandLo_ {};
+    std::array<int, kNumBands> aiBandHi_ {};
+    Fft fftAi_ { 13 };
+    int aiFftSize_ = kFftSize;
+    int aiHistPos_ = 0;
+
     std::array<int, kNumBands> bandLo_ {};
     std::array<int, kNumBands> bandHi_ {};
     std::array<float, kNumBands> bandFreq_ {};
@@ -362,6 +454,10 @@ private:
     int histFinePos_  = 0;
     int hopCount_     = 0;
     int frameCount_   = 0;
+    int aiDecimation_ = 1;   // 1 at <= 48 kHz, 2 at 96, 4 at 192
+    int aiDecimCounter_ = 0;
+    int aiPublishCounter_ = 0;
+    double engineTimeSeconds_ = 0.0;
     // The first analysis windows contain the transient of the stream starting,
     // which looks like growth relative to the programme (the window's RMS is
     // inflated by the step). Tracking starts after the window has filled.
@@ -394,6 +490,13 @@ private:
     std::atomic<uint32_t> patchSeq_ { 0 };
     std::atomic<int>      patchIndex_ { 0 };
     std::atomic<uint32_t> patchRevision_ { 0 };
+
+    // ---- feedback history (seqlock: audio thread writes, UI copies) -------
+    std::array<HistoryEvent, kMaxHistory> history_ {};
+    int historyWrite_ = 0;
+    int historyCount_ = 0;
+    std::atomic<uint32_t> historySeq_ { 0 };
+    std::atomic<uint32_t> historyRevision_ { 0 };
 
     // ---- snapshot for the GUI (seqlock: audio thread writes, UI reads) ----
     struct Snapshot

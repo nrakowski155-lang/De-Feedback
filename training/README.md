@@ -44,7 +44,7 @@ inference against those vectors.
 
 | Property | Value |
 |---|---|
-| Sample rate | 48 kHz |
+| Sample rate | 48 kHz training; the engine decimates AI frames and scales the AI FFT at 96/192 kHz so the contract stays 1.37 s / ~42.7 ms |
 | Analysis FFT | 2048 pt Hann, hop 256 → 5.33 ms |
 | Confirmation FFT | 4096 pt, every 2 hops (~11 ms) |
 | Bands | 64 mel bands, 100 Hz – 16 kHz |
@@ -148,7 +148,7 @@ programme material" case; the model must not make that worse.
 | Large model size | < 10 MB | ~2.4 MB FP16 weights |
 | Large model inference p95 | < 10 ms | **not measured** – run `benchmark_coreml.py` on the M3 |
 | Memory | < 150 MB runtime | **not measured** |
-| Detection latency | < 100 ms where acoustically possible | DSP: 2048 pt window, onset lane cuts a climbing non-harmonic peak after ~21 ms (half depth, withdrawn after 96 ms if unconfirmed), full depth after the attack (default 60 ms); AI adds one patch interval (~85 ms) |
+| Detection latency | < 100 ms where acoustically possible | DSP: 2048 pt window, onset lane cuts a climbing non-harmonic peak after ~21 ms (half depth, withdrawn after 96 ms if unconfirmed), full depth after the attack (default 60 ms); AI adds a published patch interval (~11 ms) plus one 15 ms worker poll and up to 8.3 ms inference (~15–35 ms total) |
 | Added DSP latency | 0 samples | by design, causal filters, no lookahead |
 
 The output of `benchmark_coreml.py` on the target machine belongs in the

@@ -1,6 +1,6 @@
 # Profi-Review: De-Feedback gegen den Stand professioneller Feedback-Suppressor
 
-Stand: 2026-12-12. Dieses Dokument ist die Arbeitsgrundlage für die nächsten
+Stand: 2026-12-13. Dieses Dokument ist die Arbeitsgrundlage für die nächsten
 Ausbaustufen. Es vergleicht das Plugin mit etablierten Live- und
 Installations-Produkten, nennt jede Lücke und ordnet sie nach Wirkung.
 
@@ -57,16 +57,16 @@ Vorhanden und gut:
 * 0 Latenz, bit-exakter Bypass, keine Allokation im Audio-Thread
 * asynchrone ResonanceAI-Maske mit rein additiver Evidenz
 * Installer, Deinstaller, Bootstrap mit Prüfsummen, Universal-Build
-* 136 Checks inklusive geschlossenem Kreis, negativem Musik-Korpus, +15 dB Loop-Gain und Modell-Ablation
+* 171 Checks inklusive geschlossenem Kreis, negativem Musik-Korpus, +15 dB Loop-Gain, Modell-Ablation, Hochrate und History/Filter-CSV
 
 Die größten Abweichungen zum Profi-Standard:
 
 | # | Lücke | Referenz | Wirkung |
 |---|---|---|---|
 | G1 | Keine fixen Filter, kein Sperren | dbx Fixed, Behringer Single-Shot | Ein eingerungenes Set kann bei neuen Howls verdrängt werden; nichts bleibt bewusst stehen |
-| G2 | Keine manuelle Filterverwaltung | dbx/Behringer Filterliste | Ein falsch erkannter Notch lässt sich nur alle zusammen löschen |
+| G2 | Keine manuelle Filterverwaltung | dbx/Behringer Filterliste | ✅ behoben: Manager-Panel mit Mehrfachauswahl, Duplizieren, Sperren, Gruppenlöschen, Undo/Redo und CSV-Import/Export. |
 | G3 | Kein Speichern der gelernten Notches | Behringer/DSPPA Speicherplätze | Nach Projekt- oder Plugin-Neustart ist die Einringelung weg |
-| G4 | Nur 12 Filter | 20–32 pro Kanal | Bei vielen Resonanzen greift zu früh der breitbandige Trimm |
+| G4 | Nur 12 Filter | 20–32 pro Kanal | ✅ behoben: 24 Filter, dynamische/permanente Budgets. |
 | G5 | Auto-Q endet bei 30 (~1/21 Oktave) | 1/60…1/80 Oktave | Kerbe ist breiter als nötig und nimmt mehr Stimme mit |
 | G6 | Stereo gekoppelt, kein dual-mono | dbx AFS² | Zwei getrennte Quellen brauchen zwei Instanzen |
 | G7 | Keine Filterkurve im Display | alle Profi-Geräte | Man sieht nicht, was das Plugin dem Signal tatsächlich antut |
@@ -207,7 +207,7 @@ P2 = Ausbau/Nische.
 | C16 | Thread-Sicherheit UI/Audio | P0 | ✅ | Kommando-Queue (Welle 1) |
 | C17 | Kein Lock im Audio-Thread | P0 | ✅ | Producer-Mutex nur UI |
 | C18 | Realtime-Sicherheit | P0 | ✅ | Audits + Tests |
-| C19 | CPU-Budget | P1 | 🟡 | DSP 31,4× Echtzeit; Plugin nicht gemessen |
+| C19 | CPU-Budget | P1 | 🟡 | DSP 41,8× Echtzeit bei 48 kHz; 15,8×/7,6× bei 96/192 kHz; Plugin im Host nicht gemessen |
 | C20 | Speicherbudget | P1 | 🟡 | feste Arrays, kein Limit gemessen |
 | C21 | Ad-hoc-Signatur | P0 | ✅ | CI |
 | C22 | Notarisierung | P1 | ❌ | Zertifikat nötig |
@@ -351,7 +351,7 @@ Die genauen Ergebnisse stehen am Ende von `README.md` und im CI-Lauf.
 
 ### Ergebnis Welle 1 (2026-12-12)
 
-* DSP- und Modelltests: **136 Checks, 0 Fehler** (vorher 54).
+* DSP- und Modelltests: **171 Checks, 0 Fehler** (vorher 54).
 * 24 Filter, Auto-Q 8–80 mit WIDTH als Obergrenze.
 * LOCK, manuelle Filter, Projektzustand und Werkspresets sind umgesetzt.
 * Demo neu gerendert: 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz.

@@ -1,6 +1,6 @@
 # Production Audit — De-Feedback 1.2.0
 
-Stand: 2026-12-12. Grundlage: vollständiger Durchsicht des Repository-Stands,
+Stand: 2026-12-13. Grundlage: vollständiger Durchsicht des Repository-Stands,
 der DSP-Engine, des Prozessors, der Oberfläche, der KI-Komponenten, der
 Trainingspipeline, der Tests, der CMake-Konfiguration, der GitHub-Actions und
 der Installer-Skripte.
@@ -9,13 +9,13 @@ der Installer-Skripte.
 
 | Bereich | Datei(en) | Zustand |
 | --- | --- | --- |
-| DSP-Engine | `Source/dsp/DeFeedbackEngine.h/.cpp` | vollständig, ohne JUCE-Abhängigkeit, 136 Checks |
+| DSP-Engine | `Source/dsp/DeFeedbackEngine.h/.cpp` | vollständig, ohne JUCE-Abhängigkeit, 171 Checks |
 | Biquad | `Source/dsp/DeFeedbackEngine.cpp` (`makePeaking`, `processBiquad`) | numerisch geprüft (Frequenzgang, Extremwerte) |
 | KI-Maske | `Source/ai/MaskModel.h/.cpp`, `Source/ai/NeuralMaskModel.cpp` | Vertrag, eingebettete Gewichte, Inferenz im Hintergrund-Thread, DSP-Fallback aktiv |
 | Plugin-Prozessor | `Source/PluginProcessor.h/.cpp` | Zustand, Parameter, Automation, State-Roundtrip |
-| Oberfläche | `Source/PluginEditor.h/.cpp`, `Source/SpectrumDisplay.*` | Spektrum, Filtergrafik, Regler, Statuszeile |
+| Oberfläche | `Source/PluginEditor.h/.cpp`, `Source/SpectrumDisplay.*` | Spektrum, Filtergrafik, Regler, Statuszeile, Manager-Panel (Filter + History) |
 | Standalone | `Source/StandaloneApp.cpp` | Audio-Geräte, Auswahl, Grundbedienung |
-| Tests | `tests/dsp_test.cpp`, `tests/NeuralReference.h` | 136 Checks inkl. Modell-Referenz und Ablation |
+| Tests | `tests/dsp_test.cpp`, `tests/NeuralReference.h` | 171 Checks inkl. Modell-Referenz, Ablation, Hochrate, History und Filter-CSV |
 | Build/CI | `CMakeLists.txt`, `.github/workflows/build-macos.yml` | Universal-Build, pluginval, Installer, Rolling-Release |
 | Installer | `packaging/` | PKG (macOS), Uninstaller-Skript |
 
@@ -37,13 +37,14 @@ der Installer-Skripte.
 * Die Engine läuft ohne JUCE und ohne Allokation im Audio-Callback; die
   KI-Inferenz läuft im Hintergrund-Thread, das Ergebnis wird als Snapshot
   veröffentlicht (Seqlock-Muster, `Revision`-Zähler).
-* Messung: 8 s Stereo mit drei aktiven Notches in 0,25 s → **31,4× Echtzeit**
+* Messung: 8 s Stereo mit drei aktiven Notches in 0,19 s → **41,8× Echtzeit**
   auf einem Kern (g++ `-O2`, Linux-VM). Das ist weniger als der frühere Wert
   (~45×) und der Preis für die zweite FFT-Stufe pro Kanal und Frame.
 * Zustand: Session-/Preset-Speicherung über `ValueTree`, permanente Filter
   werden mitgespeichert, `getSavedNotches` liefert nur gesperrte Filter.
 * Keine Mutex-Sperre, keine Datei-, Netzwerk- oder Log-Operation und keine
-  Allokation im Audio-Callback gefunden.
+  Allokation im Audio-Callback gefunden. Die History nutzt ein Seqlock, der
+  Filter-Manager sendet nur Kommandos über die bestehende Queue.
 
 ## 4. Nicht prüfbare Punkte in dieser Umgebung
 
@@ -57,5 +58,5 @@ der Installer-Skripte.
 ## 5. Widersprüchliche oder veraltete Dokumentation
 
 `README.md`, `docs/resonance-ai.md` und `docs/professional-review.md` nannten
-72 Checks und den offenen Fehlalarm G13. Beide Angaben sind auf 136 Checks und
+72 Checks und den offenen Fehlalarm G13. Beide Angaben sind auf 171 Checks und
 den behobenen Fehlalarm aktualisiert.

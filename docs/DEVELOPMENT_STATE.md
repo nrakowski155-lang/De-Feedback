@@ -1,19 +1,19 @@
 # Entwicklungsstand
 
-Stand: 2026-12-12. Nächster Schritt steht am Ende.
+Stand: 2026-12-13. Nächster Schritt steht am Ende.
 
 ## Phase
 
 Phase 1 (Grundlagen und Fehlerbehebung) abgeschlossen. Phase 2 (DSP
 Professional) teilweise: Music Guard, Prädiktion, Filterqualität,
 Kanalverarbeitung. Phase 6–10 (Modell, Training, Export, C++-Integration)
-für ResonanceNet-S abgeschlossen. Phase 3 (Filter Manager, History, Profile)
-und die restlichen UI-/Plattformpunkte sind offen.
+für ResonanceNet-S abgeschlossen. Phase 3 ist für Filter Manager und Feedback
+History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 
 ## Abgeschlossen und verifiziert
 
 * Repository-Audit (`docs/PRODUCTION_AUDIT.md`).
-* Testbasis: 136 Checks, 0 Fehler (Befehl in `docs/TEST_REPORT.md`).
+* Testbasis: 171 Checks, 0 Fehler (Befehl in `docs/TEST_REPORT.md`).
 * ResonanceNet-S trainiert (104 609 Parameter), in C++ eingebettet und gegen
   PyTorch geprüft (max. Abweichung 1,8e-7). Hold-out: Band-F1 0,865,
   Clip-FPR 0,021. Ablation im DSP-Pfad: F1 1,00, FPR 0,00.
@@ -21,22 +21,29 @@ und die restlichen UI-/Plattformpunkte sind offen.
 * G13 behoben, Regression im Korpus.
 * Analyse je Kanal, Warm-up, Stabilitätstore, KI nur als Zusatz.
 * Modi `Analyze` und `Manual` in Engine, Parameterliste und Oberfläche.
-* JUCE-Übersetzungseinheiten mit `-fsyntax-only` geprüft.
+* KI-Patch bei 96/192 kHz auf das Trainingsfenster normiert (Dezimierung
+  1/2/4, AI-FFT 2048/4096/8192); Hochraten-Ablation F1 1,00/FPR 0,00.
+* Feedback History im Engine-Ringpuffer, CSV/JSON-Export im Manager-Panel.
+* Filter Manager als Liste mit Mehrfachauswahl, Duplizieren, Sperren,
+  Gruppenlöschen, Sortieren, CSV-Import/Export und Undo/Redo.
+* JUCE-Übersetzungseinheiten mit `-fsyntax-only` geprüft (weiterhin ohne
+  GUI-Lauf).
 
 ## Offen (Auszug)
 
 * pluginval Stufe 8/10, Sanitizer, GUI-/Accessibility-Tests: brauchen macOS.
-* Filter Manager als Tabelle, Feedback History mit CSV/JSON-Export.
-* Raumprofile (Speichern/Laden/Export) und Filter-Manager-Tabelle.
-* Feedback History mit CSV/JSON.
+* Raumprofile: CSV-Export/Import im Manager vorhanden; ein Profilbrowser mit Namen/Kategorien fehlt.
 * Hybrid-, Setup/Ring-Out- und Protect-Modus; Restore nur nach Machbarkeit.
 * Windows-Build, AAX/CLAP-Analyse.
 * Fine-Tuning von ResonanceNet-S auf echten Raum-/Gesangsaufnahmen.
+* Sichtprüfung des neuen Manager-Panels (kein Display in der VM).
 
 ## Nächster konkreter Schritt
 
-Filter Manager + Feedback History (Phase 3), danach Raumprofile.
-Beides ist ohne macOS-Hardware testbar (Datenmodell + Engine-Anbindung).
+Raumprofile sind als CSV-Dateien über EXP/IMP nutzbar (Dateiname = Profilname).
+Als Nächstes folgen ein Profilbrowser und die macOS-Validierung (pluginval,
+GUI-Rendering). Die Phase-3-Datenmodelle sind ohne macOS testbar und jetzt
+durch 171 Checks abgedeckt.
 
 ## Build und Test
 

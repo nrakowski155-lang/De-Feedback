@@ -17,6 +17,8 @@
 #include <vector>
 
 #include "DeFeedbackEngine.h"
+#include "FeedbackHistory.h"
+#include "FilterListFile.h"
 #include "MaskModel.h"
 #include "NeuralReference.h"
 
@@ -105,6 +107,8 @@ static void processStereo (Engine& engine, std::vector<float>& l, std::vector<fl
         engine.process (l.data() + i, r.data() + i, n);
     }
 }
+
+static void processSilence (Engine& engine, int samples, int block = 128);
 
 struct Howl
 {
@@ -1209,7 +1213,8 @@ namespace
         int    tp = 0, fp = 0, fn = 0, tn = 0;
     };
 
-    void prepareAblationPatch (const std::vector<float>& signal, std::vector<float>& patch)
+    void prepareAblationPatch (const std::vector<float>& signal, std::vector<float>& patch,
+                               double sampleRate = 48000.0)
     {
         Engine engine;
         Parameters p;
@@ -1219,7 +1224,7 @@ namespace
         p.musicGuard    = true;
         p.aiAssist      = true;      // also publishes the feature patch
         engine.setParameters (p);
-        engine.prepare (48000.0, 128);
+        engine.prepare (sampleRate, 128);
 
         std::vector<float> l = signal, r = signal;
 
@@ -1453,6 +1458,288 @@ static void testNeuralModelOnMusic()
     check (count == 0, "neurales Modell loest keine Notches auf Musik aus", buf);
 }
 
+// The AI patch must stay at the trained cadence and cover the same ~1.37 s at
+// every host rate. This catches the old bug directly: at 96/192 kHz every hop
+// was written into the patch, so the 64-frame model window shrank to a third or
+// a quarter of the training window.
+static void testNeuralSampleRateWindow()
+{
+    std::printf ("\nResonanceNet-S: Patch-Fenster bei 48/96/192 kHz\n");
+
+    struct Case { double sr; int decimation; int aiFft; };
+    const Case cases[] = { { 48000.0, 1, 2048 }, { 96000.0, 2, 4096 }, { 192000.0, 4, 8192 } };
+
+    for (const auto& c : cases)
+    {
+        Engine engine;
+        Parameters p;
+        p.mode          = Mode::Hunt;
+        p.sensitivityDb = 9.0f;
+        p.attackMs      = 200.0f;
+        p.aiAssist      = true;
+        engine.setParameters (p);
+        engine.prepare (c.sr, 128);
+
+        const float span = engine.getAiPatchWindowSeconds();
+        char buf[160];
+        std::snprintf (buf, sizeof buf, "sr=%.0f, decimation=%d, aiFft=%d, span=%.3f s",
+                       c.sr, engine.getAiFrameDecimation(), engine.getAiFftSize(), (double) span);
+        check (engine.getAiFrameDecimation() == c.decimation,
+               "AI-Frames werden je Sample-Rate dezimiert", buf);
+        check (engine.getAiFftSize() == c.aiFft,
+               "AI-FFT haelt das 42,7-ms-Fenster", buf);
+        check (std::abs (span - 1.365f) < 0.002f,
+               "AI-Patch deckt weiterhin ~1,37 s ab", buf);
+
+        const int n = (int) c.sr; // exactly 1 s
+        std::mt19937 rng (20261212);
+        auto bed = musicBed (n, c.sr, rng, true);
+        auto howl = addHowls (n, c.sr, { { 1250.0, 0.2, 1.0, 0.001, 0.30 } });
+        mixInto (bed, howl);
+        auto l = bed, r = bed;
+
+        const auto start = std::chrono::steady_clock::now();
+        processStereo (engine, l, r, 128);
+        const double elapsed = std::chrono::duration<double> (
+            std::chrono::steady_clock::now() - start).count();
+
+        if (c.sr >= 96000.0)
+        {
+            const double factor = 1.0 / std::max (elapsed, 1.0e-9);
+            std::snprintf (buf, sizeof buf, "sr=%.0f, %.1fx Echtzeit", c.sr, factor);
+            check (factor > 2.0, "AI-Analyse bleibt bei hoher Rate echtzeitfaehig", buf);
+        }
+
+        std::vector<float> patch ((size_t) Engine::kPatchSize, -1.0f);
+        const int copied = engine.copyAiPatch (patch.data(), (int) patch.size());
+        check (copied == (int) patch.size(), "AI-Patch ist vollstaendig kopierbar", buf);
+
+        auto frameSum = [&] (int frame) -> float
+        {
+            float sum = 0.0f;
+            for (int b = 0; b < Engine::kNumBands; ++b)
+                sum += patch[(size_t) b * Engine::kPatchFrames + (size_t) frame];
+            return sum;
+        };
+
+        // After one second only ~187 of 256 frames exist at every rate. The
+        // oldest slots are still zero; without decimation 96/192 kHz would
+        // already have wrapped and filled them.
+        check (frameSum (0) < 1.0e-6f, "aelteste Patch-Frames bleiben bei 1 s leer", buf);
+        check (frameSum (Engine::kPatchFrames - 1) > 0.0f, "neueste Patch-Frames sind gefuellt", buf);
+    }
+}
+
+// The cadence fix keeps the model's time window, but the analysis FFT is
+// shorter at 96/192 kHz. This test uses the real front end at each rate and
+// scores the same kind of positive/negative material as the 48 kHz ablation.
+static void testNeuralHighSampleRates()
+{
+    std::printf ("\nResonanceNet-S: echte Engine-Patches bei 96/192 kHz\n");
+
+    auto neural = ai::createNeuralMaskModel();
+
+    if (neural == nullptr)
+    {
+        check (false, "neurales Modell fuer Hochraten-Test verfuegbar");
+        return;
+    }
+
+    for (double sr : { 96000.0, 192000.0 })
+    {
+        AblationScore score;
+        int musicFp = 0;
+        int toneFp = 0;
+        std::vector<float> patch, mask ((size_t) Engine::kNumBands, 0.0f);
+        const int n = (int) (sr * 3.5);
+        const int cases = 6;
+        std::mt19937 rng (sr > 100000.0 ? 8181u : 7171u);
+        std::uniform_real_distribution<float> freqDist (350.0f, 3800.0f);
+
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            const bool positive = pass == 1;
+
+            for (int i = 0; i < cases; ++i)
+            {
+                auto bed = musicBed (n, sr, rng, true);
+                int truthBand = -1;
+
+                if (positive)
+                {
+                    const float freq = freqDist (rng);
+                    Engine probe;
+                    probe.prepare (sr, 128);
+                    truthBand = probe.getBandForFrequency (freq);
+
+                    const int start = n - (int) (sr * 1.6);
+                    const int grow  = (int) (sr * 1.4);
+
+                    for (int s = start; s < n; ++s)
+                    {
+                        const float k = std::min (1.0f, (float) (s - start) / (float) grow);
+                        const float amp = 1.0e-4f * std::pow (0.30f / 1.0e-4f, k);
+                        const double phase = 2.0 * kPi * freq * (double) s / sr;
+                        bed[(size_t) s] += amp * (std::sin (phase)
+                                                  + 0.22f * (float) std::sin (1.0006 * phase + 0.7));
+                    }
+                }
+                else if (i >= cases / 2)
+                {
+                    const float freq = freqDist (rng);
+                    const int start  = (int) (sr * 0.5);
+
+                    for (int s = start; s < n; ++s)
+                    {
+                        const double t = (double) s / sr;
+                        const double swell = 1.0 + 0.20 * (double) (s - start) / (double) (n - start);
+                        bed[(size_t) s] += (float) (0.09 * swell
+                            * (std::sin (2.0 * kPi * freq * t)
+                               + 0.35 * std::sin (2.0 * kPi * 2.0 * freq * t + 0.4)
+                               + 0.15 * std::sin (2.0 * kPi * 3.0 * freq * t + 0.9)));
+                    }
+                }
+
+                prepareAblationPatch (bed, patch, sr);
+
+                float clip = 0.0f;
+                neural->infer (patch.data(), mask.data(), clip);
+
+                const bool fire = positive ? bandHit (mask.data(), truthBand)
+                                           : (clip >= 0.5f || anyBandHit (mask.data()));
+
+                if (positive)
+                {
+                    score.tp += fire ? 1 : 0;
+                    score.fn += fire ? 0 : 1;
+                }
+                else
+                {
+                    score.fp += fire ? 1 : 0;
+                    score.tn += fire ? 0 : 1;
+                    if (fire)
+                        (i < cases / 2 ? musicFp : toneFp) += 1;
+                }
+            }
+        }
+
+        score.precision = score.tp / (double) std::max (1, score.tp + score.fp);
+        score.recall    = score.tp / (double) std::max (1, score.tp + score.fn);
+        score.f1        = 2.0 * score.precision * score.recall
+                        / std::max (1e-9, score.precision + score.recall);
+        score.fpr       = score.fp / (double) std::max (1, score.fp + score.tn);
+
+        char buf[220];
+        std::snprintf (buf, sizeof buf,
+                       "sr=%.0f P=%.2f R=%.2f F1=%.2f FPR=%.2f (music fp=%d, tone fp=%d)",
+                       sr, score.precision, score.recall, score.f1, score.fpr, musicFp, toneFp);
+        check (score.f1 >= 0.75, "neurales Modell bleibt bei hoher Rate brauchbar", buf);
+        check (score.fpr <= 0.25, "neurales Modell bleibt bei hoher Rate konservativ", buf);
+    }
+}
+
+static void testFeedbackHistoryAndExports()
+{
+    std::printf ("\nFeedback History: Ereignisse und CSV/JSON-Export\n");
+
+    const double sr = 48000.0;
+    const int n = (int) (sr * 3.0);
+
+    std::mt19937 rng (4711);
+    auto bed = musicBed (n, sr, rng, false);
+    auto howl = addHowls (n, sr, { { 1400.0, 0.3, 1.5, 0.001, 0.30 } });
+    mixInto (bed, howl);
+    auto l = bed, r = bed;
+
+    Engine engine;
+    Parameters p;
+    p.mode          = Mode::Hunt;
+    p.sensitivityDb = 9.0f;
+    p.attackMs      = 60.0f;
+    p.musicGuard    = true;
+    p.aiAssist      = false;
+    engine.setParameters (p);
+    engine.prepare (sr, 128);
+
+    processStereo (engine, l, r);
+
+    HistoryEvent events[Engine::kMaxHistory] {};
+    const int count = engine.getHistory (events, Engine::kMaxHistory);
+
+    bool found = false;
+    for (int i = 0; i < count; ++i)
+    {
+        if ((events[i].type == HistoryEventType::detected
+             || events[i].type == HistoryEventType::onset)
+            && std::abs (events[i].freqHz - 1400.0f) < 80.0f)
+            found = true;
+    }
+
+    char buf[220];
+    std::snprintf (buf, sizeof buf, "events=%d", count);
+    check (count > 0, "History zeichnet die Erkennung auf", buf);
+    check (found, "History enthaelt die Howl-Frequenz", buf);
+
+    const std::string csv = historyToCsv (events, count);
+    const std::string json = historyToJson (events, count);
+    check (csv.find ("time_s,event,frequency_hz") != std::string::npos
+             && csv.find ("detected") != std::string::npos,
+           "CSV-Export hat Kopfzeile und Ereignis", csv.substr (0, 48));
+    check (json.find ("defeedback.history.v1") != std::string::npos
+             && json.find ("\"eventCount\"") != std::string::npos
+             && json.find ("\"event\": \"") != std::string::npos,
+           "JSON-Export ist strukturiert", json.substr (0, 48));
+
+    engine.clearNotches();
+    processSilence (engine, (int) (sr * 1.0));
+
+    const int afterClear = engine.getHistory (events, Engine::kMaxHistory);
+    bool sawReleased = false;
+    bool sawCleared = false;
+    for (int i = 0; i < afterClear; ++i)
+    {
+        sawReleased = sawReleased || events[i].type == HistoryEventType::released;
+        sawCleared  = sawCleared  || events[i].type == HistoryEventType::cleared;
+    }
+    std::snprintf (buf, sizeof buf, "events=%d", afterClear);
+    check (sawReleased, "History zeichnet das Freigeben auf", buf);
+    check (sawCleared, "History zeichnet CLEAR auf", buf);
+
+    engine.clearHistory();
+    processSilence (engine, 512);
+    check (engine.getHistory (events, Engine::kMaxHistory) == 0,
+           "History laesst sich leeren");
+}
+
+static void testFilterListImportExport()
+{
+    std::printf ("\nFilter Manager: CSV-Export und -Import\n");
+
+    SavedNotch filters[3] {};
+    filters[0] = { 120.0f, 18.0f, 12.0f, true, true };
+    filters[1] = { 850.0f, 30.0f, 20.0f, false, true };
+    filters[2] = { 4200.0f, 8.0f, 6.0f, true, false };
+
+    const std::string csv = filtersToCsv (filters, 3);
+    SavedNotch parsed[Engine::kMaxNotches] {};
+    const int count = filtersFromCsv (csv, parsed, Engine::kMaxNotches);
+
+    char buf[160];
+    std::snprintf (buf, sizeof buf, "count=%d", count);
+    check (count == 3, "Filter-CSV wird vollstaendig gelesen", buf);
+    check (std::abs (parsed[0].freq - 120.0f) < 0.01f
+             && std::abs (parsed[1].q - 30.0f) < 0.01f
+             && std::abs (parsed[2].depthDb - 6.0f) < 0.01f,
+           "Frequenz, Q und Tiefe bleiben erhalten", buf);
+    check (parsed[1].manual && parsed[2].pinned && ! parsed[2].manual,
+           "Manuell-/Sperr-Flags bleiben erhalten", buf);
+
+    const std::string semicolon = "# exported by De-Feedback\n1000;20;18;1;1\r\n2000;10;12;0;1\n";
+    const int alt = filtersFromCsv (semicolon, parsed, Engine::kMaxNotches);
+    std::snprintf (buf, sizeof buf, "count=%d", alt);
+    check (alt == 2, "Semikolon und Kommentarzeilen werden akzeptiert", buf);
+}
+
 static void testBuiltinModelOnMusic()
 {
     std::printf ("\nBuilt-in-Maske im Musikbett (keine Fehlausloesung)\n");
@@ -1547,7 +1834,7 @@ static void testNotchBudget()
 // The engine is driven from two threads in the plugin. All user edits go
 // through a queue and are applied at the next process() boundary, so these
 // tests exercise exactly the same path as the editor.
-static void processSilence (Engine& engine, int samples, int block = 128)
+static void processSilence (Engine& engine, int samples, int block)
 {
     std::vector<float> l ((size_t) block, 0.0f), r ((size_t) block, 0.0f);
 
@@ -2299,6 +2586,10 @@ int main()
     testNeuralMaskModel();
     testNeuralAblation();
     testNeuralModelOnMusic();
+    testNeuralSampleRateWindow();
+    testNeuralHighSampleRates();
+    testFeedbackHistoryAndExports();
+    testFilterListImportExport();
     testAiMaskAssist();
     testBuiltinModelOnMusic();
     testNotchBudget();

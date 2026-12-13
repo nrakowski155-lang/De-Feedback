@@ -85,6 +85,8 @@ private:
     bool primed = false;
 };
 
+class ManagerPanel;
+
 //==============================================================================
 class DeFeedbackAudioProcessorEditor : public juce::AudioProcessorEditor,
                                        private juce::Timer
@@ -110,6 +112,7 @@ private:
     void updateModeButtons();
     void updateStatus();
     void updateLockButton();
+    void setManagerVisible (bool visible);
 
     DeFeedbackAudioProcessor& processor;
 
@@ -126,7 +129,9 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> autoQAttachment;
     juce::TextButton lockButton { "LOCK" };
     juce::TextButton clearButton { "CLEAR" };
+    juce::TextButton managerButton { "MANAGER" };
     juce::Label statusLabel;
+    std::unique_ptr<ManagerPanel> manager;
     juce::TooltipWindow tooltipWindow { this, 700 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeFeedbackAudioProcessorEditor)

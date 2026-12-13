@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Behoben
+* **Sample-Rate-Lücke von ResonanceNet-S:** Bei 96/192 kHz schrumpfte das
+  64-Frame-Fenster auf ein Drittel bzw. ein Viertel der Trainingszeit. Die
+  Engine dezimiert AI-Frames jetzt (1/2/4) und nutzt eine rate-abhängige
+  AI-FFT (2048/4096/8192). Patch-Fenster 1,365 s und FFT ~42,7 ms bleiben
+  konstant; Hochraten-Ablation F1 1,00/FPR 0,00, 15,8×/7,6× Echtzeit.
+
+### Hinzugefügt
+* **Filter Manager** im neuen MANAGER-Panel: Liste mit ID, Frequenz, Tiefe,
+  Q und Typ, Mehrfachauswahl, Duplizieren, Sperren, Gruppenlöschen,
+  Sortieren, CSV-Import/Export und 20-Schritt-Undo/Redo.
+* **Raumprofile**: EXP/IMP im Manager speichert die festen Filter als CSV;
+  der Dateiname ist der Profilname, der Import setzt die Filter wieder fest.
+* **Feedback History**: Erkennungen, Onset-Cuts, Releases, manuelle Edits,
+  Sperren, CLEAR und Restore werden mit Engine-Zeit aufgezeichnet. Export als
+  CSV oder JSON; Live-Ansicht im Manager-Panel.
+* Tests für Hochrate, Patch-Fenster, History-Serialisierung und
+  Filter-CSV-Roundtrip; Gesamtzahl 171 Checks.
+
+### Geändert
+* `restoreNotches` erhält jetzt die gespeicherten Sperr-/Manuell-Flags, damit
+  Undo und Import den Filterzustand exakt wiederherstellen.
+* Dokumentation auf 171 Checks und den neuen Manager-Stand aktualisiert.
+
 ## 1.2.0 — 2026-12-12
 
 ### Behoben

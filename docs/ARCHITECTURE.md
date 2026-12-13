@@ -11,10 +11,12 @@ Host / Standalone
    │        ▼                                   ▲
    └── defb::Engine (kein JUCE, reine C++20-DSP)
             ├── Analyse: 2048-FFT, 10,7 ms Hop, dual (L/R getrennt)
-            ├── Bestätigung: 4096-FFT alle 16 Hops
+            ├── Bestätigung: 4096-FFT alle 2 Hops
+            ├── AI-Eingang: Frame-Dezimierung 1/2/4, AI-FFT 2048/4096/8192
             ├── Tracker: bis 24 Spuren, Historie (Level, Frequenz, relative Steigung)
             ├── Entscheidung: Music Guard, Prädiktion, Onset, KI-Evidenz
             ├── Filter: 24 Biquads, geglättete Koeffizienten, Auto-Q/Tiefe
+            ├── History: 256 Ereignisse, Seqlock, CSV/JSON-Export
             └── Schutz: breitbandige Restabsenkung, NaN/Inf-Bereinigung
 
 AI-Worker (eigener Thread, nie im Audio-Callback)
@@ -27,15 +29,23 @@ AI-Worker (eigener Thread, nie im Audio-Callback)
 ## Datenfluss im Audio-Callback
 
 1. Eingang kopieren, NaN/Inf bereinigen.
-2. Hop-Puffer füllen; alle 512 Samples einen Analyseframe rechnen.
+2. Hop-Puffer füllen; alle 256 Samples einen Analyseframe rechnen.
 3. Spektrum je Kanal, binweises Maximum, fraktional-oktavischer Boden.
 4. Peak-Liste (160 Peaks, 2,5 dB Schwelle), Harmonik- und Isolationstest.
-5. Spuren nachführen; alle 16 Frames Fein-FFT zur Bestätigung.
+5. Spuren nachführen; alle 2 Frames Fein-FFT zur Bestätigung.
 6. Entscheidung je Spur (keine Allokation, keine Sperre).
 7. Filter anwenden (Koeffizienten geglättet, Zustand je Kanal).
 8. Snapshot veröffentlichen (Revision, lockfrei lesbar).
 9. Parallel: Patch veröffentlichen, Netz im Worker rechnen, Maske
-   zurückgeben; die Engine liest sie im nächsten Analyseframe.
+   zurückgeben; die Engine liest sie im nächsten Analyseframe. Bei 96/192 kHz
+   wird der AI-Patch zeitlich dezimiert und mit einer längeren AI-FFT gebildet.
+
+## UI-Daten
+
+Das MANAGER-Panel liest dieselben Snapshots wie das Spektrum. Filteraktionen
+laufen über die vorhandene Kommando-Queue, die History über einen zweiten
+Seqlock. Export/Import und Undo/Redo arbeiten auf `SavedNotch`-Listen und
+berühren den Audio-Thread nicht direkt.
 
 ## Betriebsmodi
 
