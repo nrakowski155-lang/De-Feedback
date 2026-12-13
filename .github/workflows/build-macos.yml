@@ -144,12 +144,12 @@ jobs:
             } >> "${GITHUB_STEP_SUMMARY}"
 
             if [ ${status} -ne 0 ]; then
-              # Keep the test name and assertion in the annotation: the plain
+              # Keep the test name and assertion in one annotation: the plain
               # FAILED line alone does not say which of the 13 tests broke.
-              grep -n -B 12 -A 8 -E '\*\*\* FAILED|FAILURE|FAILED!!' "${log}" \
-                | head -n 60 | while IFS= read -r line; do
-                  echo "::error title=pluginval level ${level} failed::${line}"
-                done
+              context="$(grep -n -B 20 -A 12 -E \
+                '\*\*\* FAILED|FAILURE|FAILED!!|not restored|Subnormals|NaNs|Infs|Returned state' \
+                "${log}" | head -n 120 | tr '\n' '|' | cut -c1-30000)"
+              echo "::error title=pluginval level ${level} failed::${context}"
               exit ${status}
             fi
           done
