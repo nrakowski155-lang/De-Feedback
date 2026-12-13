@@ -27,6 +27,23 @@ namespace neuralref = defb::tests::neuralref;
 
 using namespace defb;
 
+namespace defb
+{
+    // Read-only access for the history regression. The test must prove that
+    // the old notch is still fading when its slot is reused, not just assume it.
+    struct EngineTestAccess
+    {
+        static bool isFading (const Engine& engine, uint32_t id) noexcept
+        {
+            for (const auto& n : engine.notches_)
+                if (n.active && n.id == id && n.targetDb == 0.0f && n.gainDb < -0.1f)
+                    return true;
+
+            return false;
+        }
+    };
+}
+
 static constexpr double kPi = 3.14159265358979323846;
 
 // Gaussian noise from raw mt19937 bits. std::normal_distribution is allowed to
@@ -1758,6 +1775,12 @@ static void testHistoryNoPhantomReleaseOnReuse()
     engine.removeNotch (oldId);
     processSilence (engine, 128);
 
+    // Prove the precondition: the slot is active with target 0 and is still
+    // fading. Without this, a fast run could free the slot early and the test
+    // would pass without exercising the reuse path at all.
+    check (EngineTestAccess::isFading (engine, oldId),
+           "alter Filter klingt beim Reuse noch aus");
+
     const int n = (int) (sr * 2.0);
     auto howl = addHowls (n, sr, { { 1400.0, 0.0, 0.05, 0.3, 0.3 } });
     auto l = howl, r = howl;
@@ -1789,6 +1812,30 @@ static void testHistoryNoPhantomReleaseOnReuse()
     check (removedCount == 1, "alter Filter hat genau sein Remove-Ereignis", buf);
     check (releaseCount == 0, "kein Release-Eintrag fuer den ausklingenden Filter", buf);
     check (newNotch, "neuer Howl hat den Slot uebernommen", buf);
+
+    // Countercase: a notch with a real cut target still logs one release.
+    // CLEAR uses the same shouldRecordRelease() rule as slot reuse.
+    Engine releaseEngine;
+    releaseEngine.setParameters (p);
+    releaseEngine.prepare (sr, 128);
+    releaseEngine.addManualNotch (900.0f, 30.0f, 24.0f);
+    processSilence (releaseEngine, 512);
+
+    count = releaseEngine.getNotchInfo (info, Engine::kMaxNotches);
+    const uint32_t releaseId = count > 0 ? info[0].id : 0;
+    releaseEngine.clearNotches();
+    processSilence (releaseEngine, 512);
+
+    const int releaseHistory = releaseEngine.getHistory (events, Engine::kMaxHistory);
+    int realReleases = 0;
+    for (int i = 0; i < releaseHistory; ++i)
+        if (events[i].id == releaseId && events[i].type == HistoryEventType::released)
+            ++realReleases;
+
+    std::snprintf (buf, sizeof buf, "id=%u, releases=%d", releaseId, realReleases);
+    check (realReleases == 1, "echter Cut erzeugt genau einen Release", buf);
+    check (shouldRecordRelease (-12.0f) && ! shouldRecordRelease (0.0f),
+           "Release-Regel trennt Cut von ausklingendem Ziel");
 }
 
 static void testManagerLayoutGeometry()

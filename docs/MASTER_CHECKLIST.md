@@ -9,7 +9,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Punkt | Status | Nachweis / Grund |
 | --- | --- | --- |
 | Alle Quelldateien untersucht | VERIFIED | `docs/PRODUCTION_AUDIT.md` |
-| DSP-Engine analysiert | VERIFIED | Engine ohne JUCE, 171 Checks |
+| DSP-Engine analysiert | VERIFIED | Engine ohne JUCE, 202 Checks |
 | Prozessor, UI, KI, Training, Tests, CMake, Actions, Installer | VERIFIED | Audit §1 |
 | Unvollständige Implementierungen benannt | VERIFIED | Audit §2 (G13, R1–R7) |
 | Datenrennen/Speicher/Performance geprüft | VERIFIED | Code-Durchsicht, Snapshot-Muster |
@@ -20,7 +20,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 
 | Punkt | Status | Nachweis / Grund |
 | --- | --- | --- |
-| FFT-Erkennung, Peak-Erkennung, Interpolation | VERIFIED | 171 Checks, 0,22 Hz Fehler bei 1237 Hz |
+| FFT-Erkennung, Peak-Erkennung, Interpolation | VERIFIED | 202 Checks, 0,22 Hz Fehler bei 1237 Hz |
 | Spektrale Umgebung, Isolation | VERIFIED | ±1/6 Oktave, 6 dB |
 | Zeitliche Frequenzstabilität | VERIFIED | `longSteady`, `stationary`; Glissando-Test grün |
 | Wachstumsanalyse relativ | VERIFIED | G13-Regression + Korpus |
@@ -86,7 +86,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Budgets permanent/dynamisch, Priorisierung, Wiederverwendung | VERIFIED | Pinned-Schutz, Slot-Verdrängung getestet |
 | Kapazität voll, Frequenzgrenzen, Freigabe | VERIFIED | Randfalltests |
 | Einzeln aktivieren/deaktivieren/löschen | VERIFIED | Löschtest, Sperren |
-| Undo/Redo, Wiederherstellung | OPEN | nicht implementiert |
+| Undo/Redo, Wiederherstellung | IMPLEMENTED | Manager: 20 Snapshots; UI nicht gerendert |
 
 ## 5.3 Kanalverarbeitung
 
@@ -174,9 +174,9 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Punkt | Status | Grund |
 | --- | --- | --- |
 | A/B, Delta, sicherer Bypass, Vorher/Nachher | OPEN | |
-| Parameter-Reset, Undo/Redo | OPEN | |
-| DAW-Automation, stabile IDs, Gesten | VERIFIED | APVTS, State-Roundtrip |
-| Zustand inkl. permanenter Filter, Migration | VERIFIED | Roundtrip-Test; unbekannte Versionen werden ignoriert |
+| Parameter-Reset, Undo/Redo | OPEN (Reset); Undo/Redo im Manager |
+| DAW-Automation, stabile IDs, Gesten | VERIFIED | APVTS; pluginval State/State Restoration (CI) |
+| Zustand inkl. permanenter Filter, Migration | VERIFIED (CI) | pluginval State Restoration inkl. Binärvergleich Stufe 8; unbekannte Versionen werden ignoriert |
 
 ## 13 Emergency Protection
 
@@ -208,7 +208,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Punkt | Status | Grund |
 | --- | --- | --- |
 | macOS Universal, AU, VST3, Standalone | IMPLEMENTED | CI baut, hier nicht ausführbar |
-| AU-/VST3-Validierung, pluginval 5→10 | IN PROGRESS | CI fährt Stufe 5; Stufe 8/10 offen |
+| AU-/VST3-Validierung, pluginval 5→10 | IN PROGRESS | CI fährt die Stufen 5–8 grün; 9/10 offen |
 | Windows x64, ASIO/WASAPI, Installer | OPEN | |
 | AAX, CLAP, Linux-VST3 | OPEN | nur analysiert |
 | DAW-Kompatibilität | BLOCKED | kein Host in der VM |
@@ -226,15 +226,15 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 
 | Punkt | Status | Grund |
 | --- | --- | --- |
-| DSP-Tests (Statik, mehrere, schnell/langsam, tief/hoch, Pegel, geschlossener Kreis, Raten, Blöcke, NaN, Clipping, Offline) | VERIFIED | 171 Checks |
+| DSP-Tests (Statik, mehrere, schnell/langsam, tief/hoch, Pegel, geschlossener Kreis, Raten, Blöcke, NaN, Clipping, Offline) | VERIFIED | 202 Checks |
 | Wandernde Howls, veränderliche Schleifen | OPEN | |
 | Filterkapazität voll, permanent/dynamisch/manuell/hybrid | VERIFIED | Kapazitäts- und Sperrtests |
 | ASan/UBSan/TSan, Leaks, Races, Fuzzing | OPEN | nicht in der CI |
 | Schnelles GUI-Öffnen/Schließen, GUI+Audio gleichzeitig | BLOCKED | macOS |
 | Modell-Referenztest C++ vs. PyTorch | VERIFIED | 1,8e-7 auf drei Hold-out-Patches |
 | Ablation Netz vs. Heuristik | VERIFIED | 32 Engine-Patches, F1 1,00/FPR 0,00 vs. 0,67/1,00 |
-| pluginval in CI, Stufe steigern | IN PROGRESS | Stufe 5 grün |
-| State-Roundtrip, Preset-Migration | VERIFIED | Tests |
+| pluginval in CI, Stufe steigern | VERIFIED (5–8) | CI-Lauf `49103437752`; 9/10 bewusst offen |
+| State-Roundtrip, Preset-Migration | VERIFIED (CI) | pluginval State/State Restoration; lokaler JUCE-Test fehlt |
 | GUI-Rendering-/Accessibility-Tests | BLOCKED | macOS |
 | Audioqualität: Gain Before Feedback, Erkennungs-/Unterdrückungszeit, Filtertiefe/-breite, Pegel | VERIFIED | 70 ms, 0,252 → 0,000, Tiefe 18 dB, Auto-Q |
 | THD+N, Gruppenlaufzeit, Transienten | OPEN | |
@@ -282,7 +282,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Troubleshooting, FAQ, Systemanforderungen, Kompatibilität | IN PROGRESS | README teilweise |
 | Architektur, Entwicklung, Build, Training, Test, Release | VERIFIED | `docs/` |
 | Changelog | VERIFIED | `CHANGELOG.md` |
-| Webseite aktualisiert | OPEN | 171 Checks und Modell noch nicht auf der Website |
+| Webseite aktualisiert | OPEN | 202 Checks und Modell noch nicht auf der Website |
 
 ## 22 Definition of Done (Produkt)
 
@@ -293,11 +293,11 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Keine reproduzierbaren Abstürze | BLOCKED (kein GUI-Lauf) |
 | Keine bekannten Datenrennen | VERIFIED (Durchsicht) |
 | Keine relevanten Speicherlecks | BLOCKED (kein ASan-Lauf) |
-| Alle automatisierten Tests grün | VERIFIED (171/171) |
-| Alle Plugin-Validierungen grün | IN PROGRESS (Stufe 5) |
+| Alle automatisierten Tests grün | VERIFIED (202/202) |
+| Alle Plugin-Validierungen grün | VERIFIED (Stufen 5–8; 9/10 offen) |
 | Installer zuverlässig getestet | BLOCKED (macOS) |
 | Reale Performance-Messungen | VERIFIED (41,8×) |
 | Reale Praxisvalidierung | BLOCKED |
 | KI-Angaben gedeckt | VERIFIED (trainiertes Modell, Messwerte und Grenzen dokumentiert) |
 | Kommerzielle Lizenzfragen geklärt | OPEN |
-| Keine Release-Blocker | OPEN (Signatur, pluginval, Hardware) |
+| Keine Release-Blocker | OPEN (Signatur, pluginval 9/10, Hardware) |

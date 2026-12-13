@@ -9,13 +9,13 @@ der Installer-Skripte.
 
 | Bereich | Datei(en) | Zustand |
 | --- | --- | --- |
-| DSP-Engine | `Source/dsp/DeFeedbackEngine.h/.cpp` | vollständig, ohne JUCE-Abhängigkeit, 171 Checks |
+| DSP-Engine | `Source/dsp/DeFeedbackEngine.h/.cpp` | vollständig, ohne JUCE-Abhängigkeit, 202 Checks |
 | Biquad | `Source/dsp/DeFeedbackEngine.cpp` (`makePeaking`, `processBiquad`) | numerisch geprüft (Frequenzgang, Extremwerte) |
 | KI-Maske | `Source/ai/MaskModel.h/.cpp`, `Source/ai/NeuralMaskModel.cpp` | Vertrag, eingebettete Gewichte, Inferenz im Hintergrund-Thread, DSP-Fallback aktiv |
 | Plugin-Prozessor | `Source/PluginProcessor.h/.cpp` | Zustand, Parameter, Automation, State-Roundtrip |
 | Oberfläche | `Source/PluginEditor.h/.cpp`, `Source/SpectrumDisplay.*` | Spektrum, Filtergrafik, Regler, Statuszeile, Manager-Panel (Filter + History) |
 | Standalone | `Source/StandaloneApp.cpp` | Audio-Geräte, Auswahl, Grundbedienung |
-| Tests | `tests/dsp_test.cpp`, `tests/NeuralReference.h` | 171 Checks inkl. Modell-Referenz, Ablation, Hochrate, History und Filter-CSV |
+| Tests | `tests/dsp_test.cpp`, `tests/NeuralReference.h` | 202 Checks inkl. Modell-Referenz, Ablation, Hochrate, History und Filter-CSV |
 | Build/CI | `CMakeLists.txt`, `.github/workflows/build-macos.yml` | Universal-Build, pluginval, Installer, Rolling-Release |
 | Installer | `packaging/` | PKG (macOS), Uninstaller-Skript |
 
@@ -58,5 +58,5 @@ der Installer-Skripte.
 ## 5. Widersprüchliche oder veraltete Dokumentation
 
 `README.md`, `docs/resonance-ai.md` und `docs/professional-review.md` nannten
-72 Checks und den offenen Fehlalarm G13. Beide Angaben sind auf 171 Checks und
+72 Checks und den offenen Fehlalarm G13. Beide Angaben sind auf 202 Checks und
 den behobenen Fehlalarm aktualisiert.

@@ -18,13 +18,19 @@
 * **Feedback History**: Erkennungen, Onset-Cuts, Releases, manuelle Edits,
   Sperren, CLEAR und Restore werden mit Engine-Zeit aufgezeichnet. Export als
   CSV oder JSON; Live-Ansicht im Manager-Panel.
-* Tests für Hochrate, Patch-Fenster, History-Serialisierung und
-  Filter-CSV-Roundtrip; Gesamtzahl 171 Checks.
+* Tests für Hochrate, Patch-Fenster, History-Serialisierung,
+  Filter-CSV-Roundtrip, Phantom-Release und Manager-Geometrie; Gesamtzahl
+  202 Checks.
+* pluginval 2.0.0-beta3 prüft die VST3 in der CI schrittweise auf Stufe 5–8;
+  auval und die Installer-Tests bleiben grün.
 
 ### Geändert
 * `restoreNotches` erhält jetzt die gespeicherten Sperr-/Manuell-Flags, damit
   Undo und Import den Filterzustand exakt wiederherstellen.
-* Dokumentation auf 171 Checks und den neuen Manager-Stand aktualisiert.
+* Dokumentation auf 202 Checks und den neuen Manager-Stand aktualisiert.
+* `AudioParameterBool` durch zweistufige `AudioParameterChoice`-Parameter
+  ersetzt: Ein roher Host-Wert wie 0,81 wird jetzt auf 0/1 geschnappt und
+  besteht die State-Restoration auf Stufe 8.
 
 ## 1.2.0 — 2026-12-12
 

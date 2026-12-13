@@ -13,7 +13,7 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 ## Abgeschlossen und verifiziert
 
 * Repository-Audit (`docs/PRODUCTION_AUDIT.md`).
-* Testbasis: 171 Checks, 0 Fehler (Befehl in `docs/TEST_REPORT.md`).
+* Testbasis: 202 Checks, 0 Fehler (Befehl in `docs/TEST_REPORT.md`).
 * ResonanceNet-S trainiert (104 609 Parameter), in C++ eingebettet und gegen
   PyTorch geprüft (max. Abweichung 1,8e-7). Hold-out: Band-F1 0,865,
   Clip-FPR 0,021. Ablation im DSP-Pfad: F1 1,00, FPR 0,00.
@@ -31,7 +31,7 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 
 ## Offen (Auszug)
 
-* pluginval Stufe 8/10, Sanitizer, GUI-/Accessibility-Tests: brauchen macOS.
+* pluginval Stufe 9/10, Sanitizer, GUI-/Accessibility-Tests: brauchen macOS.
 * Raumprofile: CSV-Export/Import im Manager vorhanden; ein Profilbrowser mit Namen/Kategorien fehlt.
 * Hybrid-, Setup/Ring-Out- und Protect-Modus; Restore nur nach Machbarkeit.
 * Windows-Build, AAX/CLAP-Analyse.
@@ -41,15 +41,15 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 ## Nächster konkreter Schritt
 
 Raumprofile sind als CSV-Dateien über EXP/IMP nutzbar (Dateiname = Profilname).
-Als Nächstes folgen ein Profilbrowser und die macOS-Validierung (pluginval,
-GUI-Rendering). Die Phase-3-Datenmodelle sind ohne macOS testbar und jetzt
-durch 171 Checks abgedeckt.
+Pluginval 5–8 und auval sind in der macOS-CI grün. Als Nächstes folgen ein
+Profilbrowser und die Sichtprüfung des GUI bei 100/150/200 % Skalierung. Die Phase-3-Datenmodelle sind ohne macOS testbar und jetzt
+durch 202 Checks abgedeckt.
 
 ## Build und Test
 
 ```
 # DSP-Tests (Linux, ohne JUCE)
-g++ -O2 -std=c++20 -Wall -Wextra -Wpedantic -I Source/dsp -I Source/ai -I tests \
+g++ -O2 -std=c++20 -Wall -Wextra -Wpedantic -I Source -I Source/dsp -I Source/ai -I tests \
     tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/ai/MaskModel.cpp \
     Source/ai/NeuralMaskModel.cpp -o /tmp/defb_tests && /tmp/defb_tests
 

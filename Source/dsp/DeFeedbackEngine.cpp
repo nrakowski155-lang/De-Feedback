@@ -1536,7 +1536,7 @@ void Engine::analyzeFrame() noexcept
 
             if (preCutExpired)
             {
-                if (notch.targetDb < -0.1f)
+                if (shouldRecordRelease (notch.targetDb))
                     recordHistory (HistoryEventType::released, notch.freq, -notch.targetDb,
                                    notch.q, notch.id, notch.manual, notch.pinned);
 
@@ -1553,7 +1553,7 @@ void Engine::analyzeFrame() noexcept
             if (params_.mode == Mode::Dynamic
                 && (frame - track.lastSeen) > releaseFrames)
             {
-                if (notch.targetDb < -0.1f)
+                if (shouldRecordRelease (notch.targetDb))
                     recordHistory (HistoryEventType::released, notch.freq, -notch.targetDb,
                                    notch.q, notch.id, notch.manual, notch.pinned);
 
@@ -1822,7 +1822,8 @@ void Engine::allocateNotch (int trackIndex, bool preliminary) noexcept
     // target. A notch that is already fading out (targetDb == 0) has its
     // release event; logging it again here creates a phantom entry every time
     // the slot is recycled.
-    if (notch.active && notch.track != trackIndex && notch.targetDb < -0.1f)
+    if (notch.active && notch.track != trackIndex
+        && shouldRecordRelease (notch.targetDb))
         recordHistory (HistoryEventType::released, notch.freq, -notch.targetDb,
                        notch.q, notch.id, notch.manual, notch.pinned);
 
@@ -2172,7 +2173,7 @@ bool Engine::applyCommands() noexcept
                     if (! n.active)
                         continue;
 
-                    if (n.targetDb < -0.1f)
+                    if (shouldRecordRelease (n.targetDb))
                         recordHistory (HistoryEventType::released, n.freq, -n.targetDb,
                                        n.q, n.id, n.manual, n.pinned);
 

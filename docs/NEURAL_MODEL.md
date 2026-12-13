@@ -196,7 +196,7 @@ pip install -r training/requirements.txt
 python3 training/train_neural.py --train 1500 --val 250 --test 400 --epochs 34
 
 # C++-Inferenz und Ablation prüfen
-g++ -O2 -std=c++20 -I Source/dsp -I Source/ai -I tests \
+g++ -O2 -std=c++20 -I Source -I Source/dsp -I Source/ai -I tests \
     tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/ai/MaskModel.cpp \
     Source/ai/NeuralMaskModel.cpp -o /tmp/defb_tests && /tmp/defb_tests
 ```

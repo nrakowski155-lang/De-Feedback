@@ -45,7 +45,8 @@ AI-Worker (eigener Thread, nie im Audio-Callback)
 Das MANAGER-Panel liest dieselben Snapshots wie das Spektrum. Filteraktionen
 laufen über die vorhandene Kommando-Queue, die History über einen zweiten
 Seqlock. Export/Import und Undo/Redo arbeiten auf `SavedNotch`-Listen und
-berühren den Audio-Thread nicht direkt.
+berühren den Audio-Thread nicht direkt. Die Geometrie liegt framework-frei in
+`Source/ManagerLayout.h` und wird im DSP-Testtarget geprüft.
 
 ## Betriebsmodi
 

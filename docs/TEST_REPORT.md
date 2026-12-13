@@ -6,7 +6,7 @@ Ausgeführt am 2026-12-13 in der Linux-VM.
 
 ```
 g++ -O2 -std=c++20 -Wall -Wextra -Wpedantic \
-    -I Source/dsp -I Source/ai -I tests \
+    -I Source -I Source/dsp -I Source/ai -I tests \
     tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/ai/MaskModel.cpp \
     Source/ai/NeuralMaskModel.cpp -o /tmp/defb_tests && /tmp/defb_tests
 ```
@@ -19,11 +19,12 @@ Zusätzlich: `-fsyntax-only` mit `-Wall -Wextra` für
 
 | Bereich | Checks | Ergebnis |
 | --- | --- | --- |
-| Gesamt | 171 | **0 Fehler** |
-| ResonanceNet-S | 6 | C++-Inferenz = PyTorch (1,8e-7), 8,30 ms/Patch, Hold-out-Referenz |
+| Gesamt | 202 | **0 Fehler** |
+| ResonanceNet-S | 6 | C++-Inferenz = PyTorch (1,8e-7), 8,30 ms/Patch; Timing-Gate: schnellste von 7 Chargen < 10 ms |
 | Ablation (48 kHz) | 3 | Netz F1 1,00 / FPR 0,00, Heuristik F1 0,67 / FPR 1,00 (32 Engine-Patches) |
 | Hochrate 96/192 kHz | 24 | Patch-Fenster 1,365 s, FFT 4096/8192, Ablation F1 1,00 / FPR 0,00 |
-| History/Filter-Datei | 11 | Ereignisse, CSV/JSON, Filter-CSV-Roundtrip |
+| History/Filter-Datei | 18 | Ereignisse, CSV/JSON, Filter-CSV-Roundtrip, Phantom-Release und Gegenfall |
+| Manager-Layout | 24 | Mindest-, Standard-, breite und Maximalgröße ohne Überlappung |
 
 Enthalten sind unter anderem:
 
@@ -56,15 +57,22 @@ Enthalten sind unter anderem:
   synthetischer Korpus, kein Feldsatz.
 * **Feedback History**: Erkennung, Frequenz, Release und CLEAR werden
   aufgezeichnet; CSV und JSON enthalten Kopfzeile/Schema und alle Ereignisse;
-  die History lässt sich leeren.
+  die History lässt sich leeren. Ein ausklingender, bereits entfernter Notch
+  erzeugt beim Slot-Reuse keinen zweiten Release-Eintrag.
+* **Manager-Layout**: Die ausgelagerte Geometrie wird bei 634×211, 792×264,
+  1200×400 und 1584×528 auf leere Rechtecke, Überlappungen, Abstände und
+  Mindestbreiten geprüft.
 * **Filter Manager**: Filter-CSV mit Frequenz, Q, Tiefe, Manuell- und
   Sperr-Flag wird vollständig zurückgelesen; Semikolon und Kommentarzeilen
   werden akzeptiert.
 
 ## Nicht ausgeführt (Blocker)
 
-* pluginval lokal nicht ausgeführt; CI-Lauf `49097041288` (Commit `2cbf62d`)
-  fährt Stufe 5 grün. Stufe 8/10 bleibt offen.
+* pluginval lokal nicht ausgeführt; CI-Lauf `49103437752` (Commit `56ea92c`)
+  fährt die Stufen 5–8 mit pluginval 2.0.0-beta3 grün. Stufe 9/10 bleibt offen.
+* Die drei Bool-Schalter sind zweistufige `AudioParameterChoice` (JUCE 8 speichert
+  rohe Host-Werte sonst als 0,8136). pluginval prüft State/Automation, nicht die
+  GUI-Toggle-Bedienung; die GUI wurde nicht gerendert.
 * AU-Val lief in derselben CI grün; VST3-Validator, GUI-Renderingtest und
   Accessibility-Test nicht. Das neue Manager-Panel ist nur mit
   `-fsyntax-only` geprüft, nicht gerendert.

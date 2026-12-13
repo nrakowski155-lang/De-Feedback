@@ -95,6 +95,14 @@ struct HistoryEvent
     bool             pinned      = false;
 };
 
+// A release event is only meaningful while the notch still has a cut target.
+// A fading notch has already logged its release; reusing its slot must not
+// append a phantom entry with 0 dB.
+inline bool shouldRecordRelease (float targetDb) noexcept
+{
+    return targetDb < -0.1f;
+}
+
 inline const char* historyEventName (HistoryEventType type) noexcept
 {
     switch (type)
@@ -277,6 +285,8 @@ public:
     int      getBandForFrequency (float freq) const noexcept;
 
 private:
+    friend struct EngineTestAccess;
+
     struct Track
     {
         bool  active       = false;

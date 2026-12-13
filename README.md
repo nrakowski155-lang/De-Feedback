@@ -297,12 +297,14 @@ lädt alles als Artifact hoch:
 Zusätzlich prüft der Lauf die Skripte (`bash -n`) und führt einen Smoke-Test der
 Trainings-Pipeline aus: 12 synthetische Patches mit Shape-, Wertebereichs- und
 Positiv-Label-Prüfung. Damit ist `training/synthesize.py` nicht nur syntaktisch
-abgesichert. Das VST3 wird zusätzlich mit **pluginval** (Stufe 5, ohne
+abgesichert. Das VST3 wird zusätzlich mit **pluginval 2.0.0-beta3** (Stufen 5–8, ohne
 GUI-Tests) auf Lifecycle, Zustand, Parameter und Audio geprüft; ein Fehlschlag
 bricht den Lauf ab. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
 121 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
 fünf Release-Assets stimmen mit `SHA256SUMS` überein. Der aktuelle lokale Stand
-hat **171 Checks**; ein neuer CI-Lauf steht noch aus.
+hat **202 Checks**. CI-Lauf `49103437752` (Commit `56ea92c`) war mit
+Universal-Build, pluginval Stufen 5–8, auval, Installer und Rolling-Release
+grün.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
 Nach dem Download aus GitHub die Quarantäne entfernen:
@@ -542,7 +544,7 @@ Dieses große Modell ist **nicht** Teil des hier dokumentierten Trainings.
 Der DSP-Kern ist framework-frei und lässt sich überall bauen:
 
 ```bash
-g++ -O2 -std=c++20 -I Source/dsp -I Source/ai -I tests \
+g++ -O2 -std=c++20 -I Source -I Source/dsp -I Source/ai -I tests \
     tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/ai/MaskModel.cpp \
     Source/ai/NeuralMaskModel.cpp -o defb_tests
 ./defb_tests
@@ -601,7 +603,7 @@ Geprüft werden unter anderem:
   Frequenz und die volle Tiefe (−24 dB gemessen), statt dazwischen zu frieren
 * Reset entfernt alle Notches
 
-Aktueller Stand: **171 Checks, 0 Fehler**.
+Aktueller Stand: **202 Checks, 0 Fehler**.
 
 ---
 

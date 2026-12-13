@@ -57,7 +57,7 @@ Vorhanden und gut:
 * 0 Latenz, bit-exakter Bypass, keine Allokation im Audio-Thread
 * asynchrone ResonanceAI-Maske mit rein additiver Evidenz
 * Installer, Deinstaller, Bootstrap mit Prüfsummen, Universal-Build
-* 171 Checks inklusive geschlossenem Kreis, negativem Musik-Korpus, +15 dB Loop-Gain, Modell-Ablation, Hochrate und History/Filter-CSV
+* 202 Checks inklusive geschlossenem Kreis, negativem Musik-Korpus, +15 dB Loop-Gain, Modell-Ablation, Hochrate und History/Filter-CSV
 
 Die größten Abweichungen zum Profi-Standard:
 
@@ -71,7 +71,7 @@ Die größten Abweichungen zum Profi-Standard:
 | G6 | Stereo gekoppelt, kein dual-mono | dbx AFS² | Zwei getrennte Quellen brauchen zwei Instanzen |
 | G7 | Keine Filterkurve im Display | alle Profi-Geräte | Man sieht nicht, was das Plugin dem Signal tatsächlich antut |
 | G8 | Keine Metering-/Diagnosewerte | dbx Input + Filter-Metering | Pegel und Eingrifftiefe sind nicht ablesbar |
-| G9 | Kein pluginval/VST3-Validator in CI | Plugin-Standard | Host-Kompatibilität wird nur über auval geprüft (seit Welle 1: pluginval, Stufe 5) |
+| G9 | Kein pluginval/VST3-Validator in CI | Plugin-Standard | Host-Kompatibilität wird über auval und pluginval geprüft (CI: Stufen 5–8 grün) |
 | G10 | Keine Werkspresets | Standard | Kein schneller Start für Sprache, Monitor, Studio |
 | G11 | Keine Trainings-/Modellvalidierung | ✅ teilweise behoben | ResonanceNet-S ist trainiert, eingebettet und auf 400 synthetischen Hold-out-Patches validiert (Band-F1 0,865). Echte Raumaufnahmen fehlen weiterhin. |
 | G12 | Keine Signatur/Notarisierung | kommerzieller Standard | Gatekeeper-Warnung beim ersten Start |
@@ -160,10 +160,10 @@ P2 = Ausbau/Nische.
 | B04 | Notch-Marker mit Frequenz | P0 | ✅ | kollisionsfrei (Welle 1) |
 | B05 | Notch-Tiefe sichtbar | P0 | ✅ | Linie bis zur tatsächlichen Absenkung (Welle 1) |
 | B06 | Ausgewählter Notch hervorgehoben | P0 | ✅ | Welle 1 |
-| B07 | Filterliste/Tabelle | P1 | ❌ | Spektrum-Interaktion deckt das Nötigste ab |
+| B07 | Filterliste/Tabelle | P1 | ✅ | Manager-Panel mit Mehrfachauswahl; GUI nicht gerendert |
 | B08 | LOCK/Filter einfrieren | P0 | ✅ | Button (Welle 1) |
 | B09 | CLEAR | P0 | ✅ | Fade, kein Klick |
-| B10 | Werkspresets | P1 | ✅ | 5 Presets (Welle 1) |
+| B10 | Werkspresets | P1 | ✅ | 18 Presets |
 | B11 | Preset speichern/laden über Host | P0 | ✅ | Host-Presets über Zustand |
 | B12 | Notches im Projektzustand | P0 | ✅ | nur gesperrte Filter (Welle 1) |
 | B13 | A/B-Vergleich | P2 | ❌ | Kein Muss für Live |
@@ -193,7 +193,7 @@ P2 = Ausbau/Nische.
 | C02 | Universal Binary | P0 | ✅ | arm64 + x86_64 |
 | C03 | auval | P0 | ✅ | CI, diagnostisch |
 | C04 | VST3-Validator | P1 | ✅ | pluginval bringt ihn mit (Welle 1) |
-| C05 | pluginval | P1 | 🟡 | CI Stufe 5 grün (Lauf #29); Ziel Stufe 8 |
+| C05 | pluginval | P1 | ✅ | CI Stufen 5–8 grün (Lauf `49103437752`); Stufe 8 erreicht, 9/10 offen |
 | C06 | Parameter-Automation | P0 | ✅ | APVTS |
 | C07 | Parameterbereiche geclamped | P0 | ✅ | Engine clamp |
 | C08 | Zustand versioniert | P1 | ✅ | `stateVersion` (Welle 1) |
@@ -303,13 +303,13 @@ und Zustand, danach die sichtbaren Funktionen, danach CI-Härtung.
 
 ### Welle 2 — Host-Härtung und Diagnose
 
-* [ ] pluginval von Stufe 5 auf 8 anheben (läuft seit Welle 1 blockierend)
+* [x] pluginval von Stufe 5 auf 8 anheben (CI-Stufen 5–8 grün)
 * [ ] AU mit pluginval gegen einen Runner mit Audio-Session prüfen
 * [ ] VST3-Validator in CI
 * [ ] ASan/UBSan-Lauf der DSP-Tests
 * [x] Frequenz-Stabilitätstor und negativer Musik-Korpus gegen G13
 * [ ] Dynamischer Release zusätzlich pegelbasiert prüfen (nicht nur `lastSeen`)
-* [ ] Zustands-Roundtrip-Test (JUCE-Testprogramm)
+* [ ] Lokaler JUCE-State-Roundtrip; pluginval State/State Restoration ist in der CI grün
 * [ ] Eingangs- und Gain-Reduction-Meter
 * [ ] Changelog
 * [ ] `BYPASS`-Parameter mit kurzem Crossfade (host-automatisierbar)
@@ -351,7 +351,7 @@ Die genauen Ergebnisse stehen am Ende von `README.md` und im CI-Lauf.
 
 ### Ergebnis Welle 1 (2026-12-12)
 
-* DSP- und Modelltests: **171 Checks, 0 Fehler** (vorher 54).
+* DSP- und Modelltests: **202 Checks, 0 Fehler** (vorher 54).
 * 24 Filter, Auto-Q 8–80 mit WIDTH als Obergrenze.
 * LOCK, manuelle Filter, Projektzustand und Werkspresets sind umgesetzt.
 * Demo neu gerendert: 12,6 / 18,7 / 18,1 dB bei 640 / 1180 / 1730 Hz.

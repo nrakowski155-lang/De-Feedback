@@ -10,7 +10,7 @@ diesem Workspace reproduzierbar waren.
 | Bereich | Status |
 |---|---|
 | AU/VST3-Plugin (JUCE 8.0.9, C++20, Logic) | implementiert, macOS-Build in CI |
-| DSP-Engine (Dual-FFT, 24 Notches, Auto-Q, adaptive Tiefe) | implementiert, **171 Checks grün** |
+| DSP-Engine (Dual-FFT, 24 Notches, Auto-Q, adaptive Tiefe) | implementiert, **202 Checks grün** |
 | AI-Vertrag (64 × 256 Patch, Bandmaske, Lock-free-Queue) | implementiert, **getestet** |
 | Built-in-Maskenmodell (Fallback ohne Core ML) | implementiert, **getestet** |
 | Core-ML-Bridge (FP16, CPU/NE/All, Warm-up, Fallback) | implementiert, **nicht kompiliert** (macOS-only) |
@@ -79,7 +79,7 @@ Der Audio-Thread:
 
 | Messung | Wert |
 |---|---|
-| DSP- und Modelltests | 171 Checks, 0 Fehler |
+| DSP- und Modelltests | 202 Checks, 0 Fehler |
 | ResonanceNet-S Parameter | 104 609 (float32, ca. 0,42 MB) |
 | Inferenz (2 vCPU, `-O2`) | 8,30 ms/Patch |
 | C++ vs. PyTorch | max. Abweichung 1,79e-7 |
@@ -130,7 +130,7 @@ macOS- und Xcode-Version.
 
 ```bash
 # DSP + AI-Vertrag
-g++ -O2 -std=c++20 -I Source/dsp -I Source/ai -I tests \
+g++ -O2 -std=c++20 -I Source -I Source/dsp -I Source/ai -I tests \
     tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/ai/MaskModel.cpp \
     Source/ai/NeuralMaskModel.cpp -o /tmp/defb_tests && /tmp/defb_tests
 
