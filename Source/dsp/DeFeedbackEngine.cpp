@@ -1818,7 +1818,11 @@ void Engine::allocateNotch (int trackIndex, bool preliminary) noexcept
     if (notch.active && notch.track >= 0 && notch.track != trackIndex)
         tracks_[(size_t) notch.track].notch = -1;
 
-    if (notch.active && notch.track != trackIndex)
+    // Reusing a slot is a release only while that notch still has a real cut
+    // target. A notch that is already fading out (targetDb == 0) has its
+    // release event; logging it again here creates a phantom entry every time
+    // the slot is recycled.
+    if (notch.active && notch.track != trackIndex && notch.targetDb < -0.1f)
         recordHistory (HistoryEventType::released, notch.freq, -notch.targetDb,
                        notch.q, notch.id, notch.manual, notch.pinned);
 

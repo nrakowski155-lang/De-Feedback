@@ -111,7 +111,7 @@ jobs:
       # exercises lifecycle, state, parameters and audio at a strictness level
       # that catches host-compatibility problems auval cannot see. AU remains a
       # separate diagnostic because the headless runner has no audio session.
-      - name: Validate VST3 with pluginval
+      - name: Validate VST3 with pluginval (levels 5-8)
         run: |
           set -euo pipefail
 
@@ -127,23 +127,30 @@ jobs:
           test -n "${pluginval}"
           test -d build/DeFeedback_artefacts/Release/VST3/De-Feedback.vst3
 
+          # Raise the gate one level at a time. A failure names the first level
+          # that broke, so a regression is not hidden behind a later level.
           set +e
-          "${pluginval}" --strictness-level 5 --skip-gui-tests \
-            --validate "${GITHUB_WORKSPACE}/build/DeFeedback_artefacts/Release/VST3/De-Feedback.vst3" \
-            2>&1 | tee /tmp/pluginval.log
-          status=${PIPESTATUS[0]}
-          {
-            echo "## pluginval VST3 (exit ${status})"
-            echo '```'
-            tail -n 80 /tmp/pluginval.log
-            echo '```'
-          } >> "${GITHUB_STEP_SUMMARY}"
-          if [ ${status} -ne 0 ]; then
-            grep -E 'FAILED|FAIL|Error' /tmp/pluginval.log | head -n 12 | while IFS= read -r line; do
-              echo "::error title=pluginval failed::${line}"
-            done
-          fi
-          exit ${status}
+          for level in 5 6 7 8; do
+            log="/tmp/pluginval-${level}.log"
+            "${pluginval}" --strictness-level "${level}" --skip-gui-tests \
+              --validate "${GITHUB_WORKSPACE}/build/DeFeedback_artefacts/Release/VST3/De-Feedback.vst3" \
+              2>&1 | tee "${log}"
+            status=${PIPESTATUS[0]}
+            {
+              echo "## pluginval VST3 level ${level} (exit ${status})"
+              echo '```'
+              tail -n 60 "${log}"
+              echo '```'
+            } >> "${GITHUB_STEP_SUMMARY}"
+
+            if [ ${status} -ne 0 ]; then
+              grep -E 'FAILED|FAIL|Error' "${log}" | head -n 12 | while IFS= read -r line; do
+                echo "::error title=pluginval level ${level} failed::${line}"
+              done
+              exit ${status}
+            fi
+          done
+          exit 0
 
       - name: Install with the installer script
         run: |

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ManagerLayout.h"
 #include "dsp/FeedbackHistory.h"
 #include "dsp/FilterListFile.h"
 
@@ -172,38 +173,28 @@ public:
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced (10, 8);
-        const int titleH = 18;
-        const int buttonH = 24;
-        const int gap = 4;
-        const int leftW = (area.getWidth() * 53) / 100;
+        const auto layout = defbui::ManagerLayout::forSize (getWidth(), getHeight());
 
-        auto left  = area.removeFromLeft (leftW);
-        auto right = area;
-        left.removeFromRight (gap);
+        auto place = [] (juce::Component& c, const defbui::ManagerRect& r)
+        {
+            c.setBounds (r.x, r.y, r.w, r.h);
+        };
 
-        filtersTitle.setBounds (left.removeFromTop (titleH));
-        auto leftButtons = left.removeFromBottom (buttonH);
-        left.removeFromBottom (gap);
-        filterList.setBounds (left);
+        place (filtersTitle, layout.filtersTitle);
+        place (filterList, layout.filterList);
+        place (historyTitle, layout.historyTitle);
+        place (historyView, layout.historyView);
 
-        historyTitle.setBounds (right.removeFromTop (titleH));
-        auto rightButtons = right.removeFromBottom (buttonH);
-        right.removeFromBottom (gap);
-        historyView.setBounds (right);
+        juce::TextButton* filterButtons[] = { &duplicateButton, &lockButton, &deleteButton, &sortButton,
+                                              &undoButton, &redoButton, &exportFiltersButton, &importFiltersButton };
 
-        const int n = 8;
-        const int bw = (leftButtons.getWidth() - (n - 1) * 2) / n;
-        juce::TextButton* buttons[] = { &duplicateButton, &lockButton, &deleteButton, &sortButton,
-                                        &undoButton, &redoButton, &exportFiltersButton, &importFiltersButton };
+        for (int i = 0; i < defbui::ManagerLayout::filterButtonCount; ++i)
+            place (*filterButtons[i], layout.filterButtons[(size_t) i]);
 
-        for (int i = 0; i < n; ++i)
-            buttons[i]->setBounds (leftButtons.getX() + i * (bw + 2), leftButtons.getY(), bw, buttonH);
+        juce::TextButton* historyButtons[] = { &csvButton, &jsonButton, &clearHistoryButton };
 
-        const int hb = (rightButtons.getWidth() - 2 * gap) / 3;
-        csvButton.setBounds (rightButtons.getX(), rightButtons.getY(), hb, buttonH);
-        jsonButton.setBounds (rightButtons.getX() + hb + gap, rightButtons.getY(), hb, buttonH);
-        clearHistoryButton.setBounds (rightButtons.getX() + 2 * (hb + gap), rightButtons.getY(), hb, buttonH);
+        for (int i = 0; i < defbui::ManagerLayout::historyButtonCount; ++i)
+            place (*historyButtons[i], layout.historyButtons[(size_t) i]);
     }
 
 private:

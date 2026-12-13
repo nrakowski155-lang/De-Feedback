@@ -90,6 +90,6 @@ if (DEFB_BUILD_TESTS)
         Source/dsp/DeFeedbackEngine.cpp
         Source/ai/MaskModel.cpp
         Source/ai/NeuralMaskModel.cpp)
-    target_include_directories(defb_dsp_tests PRIVATE Source/dsp Source/ai tests)
+    target_include_directories(defb_dsp_tests PRIVATE Source Source/dsp Source/ai tests)
     set_target_properties(defb_dsp_tests PROPERTIES CXX_STANDARD 20)
 endif()

@@ -19,6 +19,7 @@
 #include "DeFeedbackEngine.h"
 #include "FeedbackHistory.h"
 #include "FilterListFile.h"
+#include "ManagerLayout.h"
 #include "MaskModel.h"
 #include "NeuralReference.h"
 
@@ -1711,6 +1712,134 @@ static void testFeedbackHistoryAndExports()
            "History laesst sich leeren");
 }
 
+static void testHistoryNoPhantomReleaseOnReuse()
+{
+    std::printf ("\nFeedback History: kein Phantom-Release beim Slot-Reuse\n");
+
+    const double sr = 48000.0;
+    Engine engine;
+    Parameters p;
+    p.mode          = Mode::Hunt;
+    p.maxNotches    = 1;
+    p.sensitivityDb = 9.0f;
+    p.attackMs      = 30.0f;
+    p.musicGuard    = false;
+    p.aiAssist      = false;
+    engine.setParameters (p);
+    engine.prepare (sr, 128);
+
+    engine.addManualNotch (800.0f, 30.0f, 36.0f);
+    processSilence (engine, 512);
+
+    NotchInfo info[Engine::kMaxNotches] {};
+    int count = engine.getNotchInfo (info, Engine::kMaxNotches);
+    const uint32_t oldId = count > 0 ? info[0].id : 0;
+
+    check (count == 1 && oldId != 0, "Testfilter ist aktiv", count == 1 ? "count=1" : "count=0");
+
+    // Remove leaves the slot fading for about 0.6 s at this depth. The next
+    // howl reuses the slot while it is still audible, which is exactly the
+    // path that used to append a second, phantom release for the old notch.
+    engine.removeNotch (oldId);
+    processSilence (engine, 128);
+
+    const int n = (int) (sr * 2.0);
+    auto howl = addHowls (n, sr, { { 1400.0, 0.0, 0.05, 0.3, 0.3 } });
+    auto l = howl, r = howl;
+    processStereo (engine, l, r);
+
+    HistoryEvent events[Engine::kMaxHistory] {};
+    const int historyCount = engine.getHistory (events, Engine::kMaxHistory);
+    int removedCount = 0;
+    int releaseCount = 0;
+
+    for (int i = 0; i < historyCount; ++i)
+    {
+        if (events[i].id != oldId)
+            continue;
+
+        removedCount += events[i].type == HistoryEventType::removed ? 1 : 0;
+        releaseCount += events[i].type == HistoryEventType::released ? 1 : 0;
+    }
+
+    count = engine.getNotchInfo (info, Engine::kMaxNotches);
+    bool newNotch = false;
+    for (int i = 0; i < count; ++i)
+        newNotch = newNotch || (info[i].id != oldId
+                                && std::abs (info[i].freq - 1400.0f) < 80.0f);
+
+    char buf[160];
+    std::snprintf (buf, sizeof buf, "events=%d, old=%u, removed=%d, released=%d, new=%d",
+                   historyCount, oldId, removedCount, releaseCount, newNotch ? 1 : 0);
+    check (removedCount == 1, "alter Filter hat genau sein Remove-Ereignis", buf);
+    check (releaseCount == 0, "kein Release-Eintrag fuer den ausklingenden Filter", buf);
+    check (newNotch, "neuer Howl hat den Slot uebernommen", buf);
+}
+
+static void testManagerLayoutGeometry()
+{
+    std::printf ("\nManager-Geometrie: Mindest-, Standard- und Maximalgroesse\n");
+
+    struct Case { int w, h; const char* name; };
+    const Case cases[] = { { 634, 211, "min" }, { 792, 264, "default" },
+                           { 1200, 400, "wide" }, { 1584, 528, "max" } };
+
+    char buf[220];
+
+    for (const auto& c : cases)
+    {
+        const auto layout = defbui::ManagerLayout::forSize (c.w, c.h);
+
+        std::array<defbui::ManagerRect, 15> rects {};
+        rects[0] = layout.filtersTitle;
+        rects[1] = layout.filterList;
+        rects[2] = layout.historyTitle;
+        rects[3] = layout.historyView;
+        for (int i = 0; i < defbui::ManagerLayout::filterButtonCount; ++i)
+            rects[(size_t) (4 + i)] = layout.filterButtons[(size_t) i];
+        for (int i = 0; i < defbui::ManagerLayout::historyButtonCount; ++i)
+            rects[(size_t) (12 + i)] = layout.historyButtons[(size_t) i];
+
+        bool nonEmpty = true;
+        bool inside = true;
+        bool overlap = false;
+
+        for (int i = 0; i < (int) rects.size(); ++i)
+        {
+            const auto& r = rects[(size_t) i];
+            nonEmpty = nonEmpty && ! r.empty();
+            inside = inside && r.x >= 0 && r.y >= 0
+                            && r.right() <= c.w && r.bottom() <= c.h;
+
+            for (int j = i + 1; j < (int) rects.size(); ++j)
+                overlap = overlap || r.intersects (rects[(size_t) j]);
+        }
+
+        const bool gapOk = layout.historyTitle.x - layout.filtersTitle.right()
+                               == defbui::ManagerLayout::gap
+                        && layout.filterButtons[0].y
+                               >= layout.filterList.bottom() + defbui::ManagerLayout::gap
+                        && layout.historyButtons[0].y
+                               >= layout.historyView.bottom() + defbui::ManagerLayout::gap;
+
+        const bool widthsOk = layout.filterButtons[0].w >= 34
+                           && layout.historyButtons[0].w >= 40;
+
+        const bool heightsOk = layout.filterList.h >= 140
+                            && layout.historyView.h == layout.filterList.h;
+
+        std::snprintf (buf, sizeof buf, "%s %dx%d: list=%dx%d btn=%d/%d",
+                       c.name, c.w, c.h, layout.filterList.w, layout.filterList.h,
+                       layout.filterButtons[0].w, layout.historyButtons[0].w);
+        check (nonEmpty, "Manager-Rechtecke sind nicht leer", buf);
+        check (inside, "Manager-Rechtecke liegen im Panel", buf);
+        check (! overlap, "Manager-Rechtecke ueberlappen nicht", buf);
+        check (gapOk, "Titel, Liste und Knoepfe halten den Abstand ein", buf);
+        check (widthsOk, "Knoepfe bleiben breit genug fuer ihre Labels", buf);
+        check (heightsOk, "Liste und History bleiben hoch genug", buf);
+    }
+}
+
 static void testFilterListImportExport()
 {
     std::printf ("\nFilter Manager: CSV-Export und -Import\n");
@@ -2589,6 +2718,8 @@ int main()
     testNeuralSampleRateWindow();
     testNeuralHighSampleRates();
     testFeedbackHistoryAndExports();
+    testHistoryNoPhantomReleaseOnReuse();
+    testManagerLayoutGeometry();
     testFilterListImportExport();
     testAiMaskAssist();
     testBuiltinModelOnMusic();
