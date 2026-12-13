@@ -80,6 +80,18 @@ namespace
         return range;
     }
 
+    // JUCE 8 AudioParameterBool keeps any raw value a host sends. A VST3 host
+    // may send 0.81 for an on/off control; the state then holds 1 while the
+    // parameter reports 0.81, which fails pluginval's discrete-state test.
+    // A two-step choice snaps at the parameter boundary without that defect.
+    std::unique_ptr<juce::RangedAudioParameter> makeBoolChoice (const char* id, const char* name,
+                                                                bool defaultValue)
+    {
+        return std::make_unique<juce::AudioParameterChoice> (
+            juce::ParameterID { id, 1 }, name, juce::StringArray { "Off", "On" },
+            defaultValue ? 1 : 0);
+    }
+
     juce::String computeUnitsName (defb::ai::ComputeUnits units)
     {
         switch (units)
@@ -154,14 +166,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout DeFeedbackAudioProcessor::cr
         skewedRange (2000.0f, 20000.0f, 8000.0f), 16000.0f,
         AudioParameterFloatAttributes().withLabel ("Hz")));
 
-    params.push_back (std::make_unique<AudioParameterBool> (
-        ParameterID { "musicGuard", 1 }, "Music Guard", true));
-
-    params.push_back (std::make_unique<AudioParameterBool> (
-        ParameterID { "aiAssist", 1 }, "AI Assist", true));
-
-    params.push_back (std::make_unique<AudioParameterBool> (
-        ParameterID { "autoQ", 1 }, "Auto Q", true));
+    params.push_back (makeBoolChoice ("musicGuard", "Music Guard", true));
+    params.push_back (makeBoolChoice ("aiAssist", "AI Assist", true));
+    params.push_back (makeBoolChoice ("autoQ", "Auto Q", true));
 
     return { params.begin(), params.end() };
 }
