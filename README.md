@@ -303,7 +303,7 @@ Fehlschlag bricht den Lauf ab. Stufe 9 prüft, dass `processBlock` nicht
 allokiert; Stufe 10 hat in beta3 keinen weiteren Test und läuft trotzdem mit. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
 121 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
 fünf Release-Assets stimmen mit `SHA256SUMS` überein. Der aktuelle lokale Stand
-hat **216 Checks**. Die CI prüft Universal-Build, pluginval Stufen 5–10, auval,
+hat **224 Checks**. Die CI prüft Universal-Build, pluginval Stufen 5–10, auval,
 Installer und Rolling-Release; den jeweils letzten Stand zeigt der Actions-Tab.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
@@ -608,6 +608,8 @@ Geprüft werden unter anderem:
 Der Host-Zustand hat einen eigenen Roundtrip-Test (`tests/state_test.cpp`,
 CMake-Ziel `defb_state_tests`): Parameter, Preset-Index und die gespeicherten
 festen Filter werden gespeichert, verändert und wieder geladen. Der volle Test
+prüft am echten `DeFeedbackAudioProcessor` auch, dass `processBlock` nicht
+allokiert (pluginval Stufe 9). Der volle Test
 läuft gegen den echten `DeFeedbackAudioProcessor` in der macOS-CI. Ohne
 JUCE-Audiogeräte lässt sich der Codec-Teil lokal bauen (JUCE-Checkout nötig):
 
@@ -624,9 +626,9 @@ g++ -O1 -std=c++20 -I "$JUCE/modules" -I Source \
 /tmp/defb_state_codec
 ```
 
-Aktueller Stand: **216 DSP-Checks und 56 State-Checks, 0 Fehler**. Davon laufen
-28 State-Checks lokal als Codec-Teil; die 28 AudioProcessor-Checks baut und
-fährt die CI.
+Aktueller Stand: **224 DSP-Checks und 58 State-Checks, 0 Fehler**. Davon laufen
+28 State-Checks lokal als Codec-Teil; die 30 AudioProcessor-Checks baut und
+fährt die CI. Sie prüfen zusätzlich, dass `processBlock` nicht allokiert.
 
 ---
 

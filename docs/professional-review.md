@@ -57,7 +57,7 @@ Vorhanden und gut:
 * 0 Latenz, bit-exakter Bypass, keine Allokation im Audio-Thread
 * asynchrone ResonanceAI-Maske mit rein additiver Evidenz
 * Installer, Deinstaller, Bootstrap mit Prüfsummen, Universal-Build
-* 216 Checks inklusive geschlossenem Kreis, negativem Musik-Korpus, +15 dB Loop-Gain, Modell-Ablation, Hochrate, History/Filter-CSV und Allokationsfreiheit im Callback
+* 224 Checks inklusive geschlossenem Kreis, negativem Musik-Korpus, +15 dB Loop-Gain, Modell-Ablation, Hochrate, History/Filter-CSV und Allokationsfreiheit im Callback
 
 Die größten Abweichungen zum Profi-Standard:
 

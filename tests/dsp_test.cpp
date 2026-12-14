@@ -6,20 +6,18 @@
 // Run:    /tmp/defb_tests
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <ctime>
 #include <functional>
 #include <limits>
-#include <new>
 #include <random>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "AllocationWatch.h"
 #include "DeFeedbackEngine.h"
 #include "FeedbackHistory.h"
 #include "FilterListFile.h"
@@ -49,44 +47,8 @@ namespace defb
 }
 
 // pluginval strictness level 9 fails a plug-in that allocates on the audio
-// thread. The DSP core is the only code that runs there, so the offline tests
-// watch the global allocator while Engine::process() runs. Only allocations on
-// the thread that set the flag are counted, so the AI worker and the test
-// harness itself do not create false positives.
-namespace
-{
-    thread_local bool g_watchAllocations = false;
-    std::atomic<int> g_allocationsInProcess { 0 };
-}
-
-void* operator new (std::size_t bytes)
-{
-    if (g_watchAllocations)
-        g_allocationsInProcess.fetch_add (1, std::memory_order_relaxed);
-
-    if (void* p = std::malloc (bytes == 0 ? 1 : bytes))
-        return p;
-
-    throw std::bad_alloc();
-}
-
-void* operator new[] (std::size_t bytes) { return ::operator new (bytes); }
-
-// GCC cannot see that this delete matches the new above and warns at every
-// call site (-Wmismatched-new-delete). The pair is correct: both use malloc
-// and free.
-#if defined(__GNUC__) && ! defined(__clang__)
- #pragma GCC diagnostic push
- #pragma GCC diagnostic ignored "-Wmismatched-new-delete"
-#endif
-void operator delete (void* p) noexcept { std::free (p); }
-void operator delete[] (void* p) noexcept { std::free (p); }
-void operator delete (void* p, std::size_t) noexcept { std::free (p); }
-void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
-#if defined(__GNUC__) && ! defined(__clang__)
- #pragma GCC diagnostic pop
-#endif
-
+// thread. The DSP core is the only code that runs there; AllocationWatch.h
+// replaces the global allocator and the checks below wrap Engine::process().
 static constexpr double kPi = 3.14159265358979323846;
 
 // Gaussian noise from raw mt19937 bits. std::normal_distribution is allowed to
@@ -2764,25 +2726,17 @@ static void testProcessDoesNotAllocate()
 {
     std::printf ("\nEchtzeit: keine Allokation im Audio-Callback (pluginval Stufe 9)\n");
 
-    struct Watch
-    {
-        Watch()
-        {
-            g_allocationsInProcess.store (0, std::memory_order_relaxed);
-            g_watchAllocations = true;
-        }
-
-        ~Watch() { g_watchAllocations = false; }
-
-        int count() const { return g_allocationsInProcess.load (std::memory_order_relaxed); }
-    };
+    using defb_test::Watch;
 
     char buf[160];
     bool allFinite = true;
 
+    check (defb_test::watchWorks(), "Allokationswaechter erkennt eine Allokation (Positivkontrolle)");
+
+    // pluginval uses exactly these block sizes at these sample rates.
     for (double sr : { 44100.0, 48000.0, 96000.0 })
     {
-        for (int block : { 64, 256, 1024 })
+        for (int block : { 64, 128, 256, 512, 1024 })
         {
             Engine engine;
             Parameters p;
@@ -2878,6 +2832,51 @@ static void testProcessDoesNotAllocate()
                        allocations, engine.getNumNotches());
         check (allocations == 0, "State-Restore ohne Allokation", buf);
         check (engine.getNumNotches() == 2, "State-Restore setzt beide Filter im Callback", buf);
+    }
+
+    // An automatically detected notch runs allocateNotch(), Auto-Q, the
+    // history ring and the retune path. Warm it up outside the watch, then
+    // process with the notch active.
+    {
+        const double sr = 48000.0;
+        const int warm = (int) (sr * 2.0);
+
+        Engine engine;
+        Parameters p;
+        p.mode     = Mode::Hunt;
+        p.attackMs = 60.0f;
+        engine.setParameters (p);
+        engine.prepare (sr, 512);
+
+        auto howl = addHowls (warm, sr, { { 1000.0, 0.1, 1.2, 0.001, 0.4 } });
+        auto l = howl, r = howl;
+        processStereo (engine, l, r, 512);
+
+        std::vector<float> noiseL ((size_t) 512), noiseR ((size_t) 512);
+        std::mt19937 rng (77);
+        std::uniform_real_distribution<float> noise (-0.2f, 0.2f);
+
+        for (int i = 0; i < 512; ++i)
+            noiseL[(size_t) i] = noiseR[(size_t) i] = noise (rng);
+
+        int allocations = 0;
+        const int notches = engine.getNumNotches();
+
+        {
+            Watch watch;
+
+            for (int i = 0; i < 10; ++i)
+            {
+                engine.setParameters (p);
+                engine.process (noiseL.data(), noiseR.data(), 512);
+            }
+
+            allocations = watch.count();
+        }
+
+        std::snprintf (buf, sizeof buf, "Allokationen=%d, Filter=%d", allocations, notches);
+        check (allocations == 0 && notches > 0,
+               "process() mit aktivem Notch ohne Allokation", buf);
     }
 }
 

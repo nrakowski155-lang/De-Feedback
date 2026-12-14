@@ -13,7 +13,7 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 ## Abgeschlossen und verifiziert
 
 * Repository-Audit (`docs/PRODUCTION_AUDIT.md`).
-* Testbasis: 216 DSP-Checks plus 56 State-Checks, 0 Fehler (Befehle in
+* Testbasis: 224 DSP-Checks plus 58 State-Checks, 0 Fehler (Befehle in
   `docs/TEST_REPORT.md`).
 * ResonanceNet-S trainiert (104 609 Parameter), in C++ eingebettet und gegen
   PyTorch geprüft (max. Abweichung 1,8e-7). Hold-out: Band-F1 0,865,
@@ -30,8 +30,9 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 * JUCE-Übersetzungseinheiten mit `-fsyntax-only` geprüft (weiterhin ohne
   GUI-Lauf).
 * Host-State-Roundtrip: Codec lokal mit 28 Checks; der volle Test gegen den
-  `DeFeedbackAudioProcessor` (Parameter, Presets, Notches) ist das CMake-Ziel
-  `defb_state_tests` und läuft in der macOS-CI.
+  `DeFeedbackAudioProcessor` (Parameter, Presets, Notches, `processBlock` ohne
+  Allokation) ist das CMake-Ziel `defb_state_tests` und läuft mit 30 Checks in
+  der macOS-CI.
 
 ## Offen (Auszug)
 
@@ -48,7 +49,7 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 Raumprofile sind als CSV-Dateien über EXP/IMP nutzbar (Dateiname = Profilname).
 Pluginval 5–10 und auval sind in der macOS-CI grün. Als Nächstes folgen ein
 Profilbrowser und die Sichtprüfung des GUI bei 100/150/200 % Skalierung. Die Phase-3-Datenmodelle sind ohne macOS testbar und jetzt
-durch 216 Checks abgedeckt.
+durch 224 Checks abgedeckt.
 
 ## Build und Test
 

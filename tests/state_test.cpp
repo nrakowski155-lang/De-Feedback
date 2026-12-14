@@ -18,6 +18,7 @@
 #include "StateCodec.h"
 
 #ifdef DEFB_STATE_TEST_PROCESSOR
+#include "AllocationWatch.h"
 #include "PluginProcessor.h"
 #endif
 
@@ -388,6 +389,23 @@ namespace
             processor.processBlock (buffer, midi);
         }
     }
+
+    // pluginval strictness level 9 disables allocations around processBlock().
+    // The buffers are created before the watch, so only the call itself counts.
+    int pumpAndCountAllocations (DeFeedbackAudioProcessor& processor, int blocks)
+    {
+        juce::AudioBuffer<float> buffer (2, 256);
+        juce::MidiBuffer midi;
+        defb_test::Watch watch;
+
+        for (int i = 0; i < blocks; ++i)
+        {
+            buffer.clear();
+            processor.processBlock (buffer, midi);
+        }
+
+        return watch.count();
+    }
 }
 
 static void testProcessorRoundTrip()
@@ -406,6 +424,12 @@ static void testProcessorRoundTrip()
     processor.getEngine().addManualNotch (120.0f, 20.0f, 18.0f);
     processor.getEngine().addManualNotch (4200.0f, 12.0f, 9.0f);
     pump (processor, 3);
+
+    check (defb_test::watchWorks(), "Allokationswaechter erkennt eine Allokation (Positivkontrolle)");
+
+    const int blockAllocations = pumpAndCountAllocations (processor, 4);
+    check (blockAllocations == 0, "processBlock ohne Allokation (pluginval Stufe 9)",
+           juce::String (blockAllocations));
 
     defb::SavedNotch before[defb::Engine::kMaxNotches] {};
     const int beforeCount = processor.getEngine().getSavedNotches (before, defb::Engine::kMaxNotches);

@@ -172,7 +172,7 @@ jobs:
               # Keep the test name and assertion in one annotation: the plain
               # FAILED line alone does not say which of the 13 tests broke.
               context="$(grep -n -B 20 -A 12 -E \
-                '\*\*\* FAILED|FAILURE|FAILED!!|not restored|Subnormals|NaNs|Infs|Returned state' \
+                '\*\*\* FAILED|FAILURE|FAILED!!|not restored|Subnormals|NaNs|Infs|Returned state|Allocations occurred' \
                 "${log}" | head -n 120 | tr '\n' '|' | cut -c1-30000)"
               echo "::error title=pluginval level ${level} failed::${context}"
               exit ${status}
