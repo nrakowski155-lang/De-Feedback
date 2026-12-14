@@ -131,7 +131,7 @@ jobs:
       # exercises lifecycle, state, parameters and audio at a strictness level
       # that catches host-compatibility problems auval cannot see. AU remains a
       # separate diagnostic because the headless runner has no audio session.
-      - name: Validate VST3 with pluginval (levels 5-8)
+      - name: Validate VST3 with pluginval (levels 5-10)
         run: |
           set -euo pipefail
 
@@ -149,8 +149,13 @@ jobs:
 
           # Raise the gate one level at a time. A failure names the first level
           # that broke, so a regression is not hidden behind a later level.
+          # Level 8 compares the saved state byte for byte, level 9 checks that
+          # processBlock() does not allocate. In pluginval 2.0.0-beta3 no test
+          # needs more than level 9, so level 10 runs the same set; it stays in
+          # the ladder so a later pluginval with a level-10 test is covered
+          # without another workflow change.
           set +e
-          for level in 5 6 7 8; do
+          for level in 5 6 7 8 9 10; do
             log="/tmp/pluginval-${level}.log"
             "${pluginval}" validate --strictness-level "${level}" --skip-gui-tests \
               "${GITHUB_WORKSPACE}/build/DeFeedback_artefacts/Release/VST3/De-Feedback.vst3" \

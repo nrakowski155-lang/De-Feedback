@@ -57,7 +57,7 @@ Vorhanden und gut:
 * 0 Latenz, bit-exakter Bypass, keine Allokation im Audio-Thread
 * asynchrone ResonanceAI-Maske mit rein additiver Evidenz
 * Installer, Deinstaller, Bootstrap mit Prüfsummen, Universal-Build
-* 202 Checks inklusive geschlossenem Kreis, negativem Musik-Korpus, +15 dB Loop-Gain, Modell-Ablation, Hochrate und History/Filter-CSV
+* 216 Checks inklusive geschlossenem Kreis, negativem Musik-Korpus, +15 dB Loop-Gain, Modell-Ablation, Hochrate, History/Filter-CSV und Allokationsfreiheit im Callback
 
 Die größten Abweichungen zum Profi-Standard:
 
@@ -71,7 +71,7 @@ Die größten Abweichungen zum Profi-Standard:
 | G6 | Stereo gekoppelt, kein dual-mono | dbx AFS² | Zwei getrennte Quellen brauchen zwei Instanzen |
 | G7 | Keine Filterkurve im Display | alle Profi-Geräte | Man sieht nicht, was das Plugin dem Signal tatsächlich antut |
 | G8 | Keine Metering-/Diagnosewerte | dbx Input + Filter-Metering | Pegel und Eingrifftiefe sind nicht ablesbar |
-| G9 | Kein pluginval/VST3-Validator in CI | Plugin-Standard | Host-Kompatibilität wird über auval und pluginval geprüft (CI: Stufen 5–8 grün) |
+| G9 | Kein pluginval/VST3-Validator in CI | Plugin-Standard | Host-Kompatibilität wird über auval und pluginval geprüft (CI: Stufen 5–10 grün) |
 | G10 | Keine Werkspresets | Standard | Kein schneller Start für Sprache, Monitor, Studio |
 | G11 | Keine Trainings-/Modellvalidierung | ✅ teilweise behoben | ResonanceNet-S ist trainiert, eingebettet und auf 400 synthetischen Hold-out-Patches validiert (Band-F1 0,865). Echte Raumaufnahmen fehlen weiterhin. |
 | G12 | Keine Signatur/Notarisierung | kommerzieller Standard | Gatekeeper-Warnung beim ersten Start |
@@ -193,7 +193,7 @@ P2 = Ausbau/Nische.
 | C02 | Universal Binary | P0 | ✅ | arm64 + x86_64 |
 | C03 | auval | P0 | ✅ | CI, diagnostisch |
 | C04 | VST3-Validator | P1 | ✅ | pluginval bringt ihn mit (Welle 1) |
-| C05 | pluginval | P1 | ✅ | CI Stufen 5–8 grün (Lauf `49103437752`); Stufe 8 erreicht, 9/10 offen |
+| C05 | pluginval | P1 | ✅ | CI Stufen 5–10 grün; Stufe 9 prüft die Allokation im Callback, Stufe 10 hat in beta3 keinen weiteren Test |
 | C06 | Parameter-Automation | P0 | ✅ | APVTS |
 | C07 | Parameterbereiche geclamped | P0 | ✅ | Engine clamp |
 | C08 | Zustand versioniert | P1 | ✅ | `stateVersion` (Welle 1) |
@@ -303,13 +303,13 @@ und Zustand, danach die sichtbaren Funktionen, danach CI-Härtung.
 
 ### Welle 2 — Host-Härtung und Diagnose
 
-* [x] pluginval von Stufe 5 auf 8 anheben (CI-Stufen 5–8 grün)
+* [x] pluginval von Stufe 5 auf 10 anheben (CI-Stufen 5–10 grün; Stufe 9 = Allokation im Callback)
 * [ ] AU mit pluginval gegen einen Runner mit Audio-Session prüfen
 * [ ] VST3-Validator in CI
 * [ ] ASan/UBSan-Lauf der DSP-Tests
 * [x] Frequenz-Stabilitätstor und negativer Musik-Korpus gegen G13
 * [ ] Dynamischer Release zusätzlich pegelbasiert prüfen (nicht nur `lastSeen`)
-* [ ] Lokaler JUCE-State-Roundtrip; pluginval State/State Restoration ist in der CI grün
+* [x] Lokaler JUCE-State-Roundtrip als Codec-Test; der Processor-Teil läuft in der CI
 * [ ] Eingangs- und Gain-Reduction-Meter
 * [ ] Changelog
 * [ ] `BYPASS`-Parameter mit kurzem Crossfade (host-automatisierbar)

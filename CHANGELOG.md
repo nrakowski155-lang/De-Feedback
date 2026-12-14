@@ -25,15 +25,20 @@
   CSV oder JSON; Live-Ansicht im Manager-Panel.
 * Tests für Hochrate, Patch-Fenster, History-Serialisierung,
   Filter-CSV-Roundtrip, Phantom-Release und Manager-Geometrie; Gesamtzahl
-  202 Checks. Das Inferenz-Timing misst CPU-Zeit statt Wanduhr, damit
+  damals 202 Checks. Das Inferenz-Timing misst CPU-Zeit statt Wanduhr, damit
   Lastspitzen des CI-Runners den 10-ms-Gate nicht fälschlich auslösen.
-* pluginval 2.0.0-beta3 prüft die VST3 in der CI schrittweise auf Stufe 5–8;
+* **Echtzeit-Allokationstest:** Der DSP-Korpus misst jetzt den globalen
+  Allokator während `process()`. 44,1/48/96 kHz, Blöcke 64/256/1024, ein
+  manueller Filter und ein Host-State-Restore kommen ohne Allokation aus;
+  14 neue Checks, Gesamtzahl 216. pluginval Stufe 9 prüft dasselbe am
+  gebauten VST3.
+* pluginval 2.0.0-beta3 prüft die VST3 in der CI schrittweise auf Stufe 5–10;
   auval und die Installer-Tests bleiben grün.
 
 ### Geändert
 * `restoreNotches` erhält jetzt die gespeicherten Sperr-/Manuell-Flags, damit
   Undo und Import den Filterzustand exakt wiederherstellen.
-* Dokumentation auf 202 Checks und den neuen Manager-Stand aktualisiert.
+* Dokumentation auf 216 Checks und den neuen Manager-Stand aktualisiert.
 * `AudioParameterBool` durch zweistufige `AudioParameterChoice`-Parameter
   ersetzt: Ein roher Host-Wert wie 0,81 wird jetzt auf 0/1 geschnappt und
   besteht die State-Restoration auf Stufe 8.

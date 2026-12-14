@@ -6,12 +6,15 @@
 // Run:    /tmp/defb_tests
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
-#include <ctime>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <functional>
 #include <limits>
+#include <new>
 #include <random>
 #include <string>
 #include <utility>
@@ -44,6 +47,45 @@ namespace defb
         }
     };
 }
+
+// pluginval strictness level 9 fails a plug-in that allocates on the audio
+// thread. The DSP core is the only code that runs there, so the offline tests
+// watch the global allocator while Engine::process() runs. Only allocations on
+// the thread that set the flag are counted, so the AI worker and the test
+// harness itself do not create false positives.
+namespace
+{
+    thread_local bool g_watchAllocations = false;
+    std::atomic<int> g_allocationsInProcess { 0 };
+}
+
+void* operator new (std::size_t bytes)
+{
+    if (g_watchAllocations)
+        g_allocationsInProcess.fetch_add (1, std::memory_order_relaxed);
+
+    if (void* p = std::malloc (bytes == 0 ? 1 : bytes))
+        return p;
+
+    throw std::bad_alloc();
+}
+
+void* operator new[] (std::size_t bytes) { return ::operator new (bytes); }
+
+// GCC cannot see that this delete matches the new above and warns at every
+// call site (-Wmismatched-new-delete). The pair is correct: both use malloc
+// and free.
+#if defined(__GNUC__) && ! defined(__clang__)
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wmismatched-new-delete"
+#endif
+void operator delete (void* p) noexcept { std::free (p); }
+void operator delete[] (void* p) noexcept { std::free (p); }
+void operator delete (void* p, std::size_t) noexcept { std::free (p); }
+void operator delete[] (void* p, std::size_t) noexcept { std::free (p); }
+#if defined(__GNUC__) && ! defined(__clang__)
+ #pragma GCC diagnostic pop
+#endif
 
 static constexpr double kPi = 3.14159265358979323846;
 
@@ -2714,6 +2756,131 @@ static void testEngineRobustness()
     }
 }
 
+// Mirrors pluginval's level-9 test "Allocations during process": the audio
+// callback must not allocate, at every sample rate and block size. The engine
+// queue for user edits is applied inside process(), so those commands are
+// covered here as well.
+static void testProcessDoesNotAllocate()
+{
+    std::printf ("\nEchtzeit: keine Allokation im Audio-Callback (pluginval Stufe 9)\n");
+
+    struct Watch
+    {
+        Watch()
+        {
+            g_allocationsInProcess.store (0, std::memory_order_relaxed);
+            g_watchAllocations = true;
+        }
+
+        ~Watch() { g_watchAllocations = false; }
+
+        int count() const { return g_allocationsInProcess.load (std::memory_order_relaxed); }
+    };
+
+    char buf[160];
+    bool allFinite = true;
+
+    for (double sr : { 44100.0, 48000.0, 96000.0 })
+    {
+        for (int block : { 64, 256, 1024 })
+        {
+            Engine engine;
+            Parameters p;
+            p.mode     = Mode::Hunt;
+            p.attackMs = 120.0f;
+            engine.setParameters (p);
+            engine.prepare (sr, block);
+
+            std::mt19937 rng (4242);
+            std::uniform_real_distribution<float> noise (-0.5f, 0.5f);
+            std::vector<float> l ((size_t) block), r ((size_t) block);
+            int allocations = 0;
+
+            {
+                Watch watch;
+
+                for (int i = 0; i < 10; ++i)
+                {
+                    for (int s = 0; s < block; ++s)
+                    {
+                        l[(size_t) s] = noise (rng);
+                        r[(size_t) s] = noise (rng);
+                    }
+
+                    // processBlock() forwards the host parameters every block.
+                    engine.setParameters (p);
+                    engine.process (l.data(), r.data(), block);
+                }
+
+                allocations = watch.count();
+            }
+
+            for (float v : l) allFinite = allFinite && std::isfinite (v);
+            for (float v : r) allFinite = allFinite && std::isfinite (v);
+
+            std::snprintf (buf, sizeof buf, "%.0f Hz, block=%d, Allokationen=%d",
+                           sr, block, allocations);
+            check (allocations == 0, "process() ohne Allokation", buf);
+        }
+    }
+
+    check (allFinite, "process() liefert endliche Werte bei allen Raten und Blockgroessen");
+
+    // A manual filter arrives through the lock-free queue and is applied at the
+    // start of process(); applying it must not allocate.
+    {
+        Engine engine;
+        Parameters p;
+        p.mode = Mode::Hunt;
+        engine.setParameters (p);
+        engine.prepare (48000.0, 512);
+        engine.addManualNotch (1200.0f, 16.0f, 12.0f);
+
+        std::vector<float> l ((size_t) 512, 0.01f), r ((size_t) 512, 0.01f);
+        int allocations = 0;
+
+        {
+            Watch watch;
+            engine.process (l.data(), r.data(), 512);
+            allocations = watch.count();
+        }
+
+        std::snprintf (buf, sizeof buf, "Allokationen=%d, Filter=%d",
+                       allocations, engine.getNumNotches());
+        check (allocations == 0, "manueller Filter ohne Allokation", buf);
+        check (engine.getNumNotches() == 1, "manueller Filter wird im Callback gesetzt", buf);
+    }
+
+    // Host state restore takes the same path (a queued command with up to 24
+    // fixed filters).
+    {
+        Engine engine;
+        Parameters p;
+        p.mode = Mode::Hunt;
+        engine.setParameters (p);
+        engine.prepare (48000.0, 512);
+
+        SavedNotch saved[2] {};
+        saved[0].freq = 640.0f;  saved[0].q = 20.0f; saved[0].depthDb = 18.0f;
+        saved[1].freq = 2500.0f; saved[1].q = 24.0f; saved[1].depthDb = 12.0f;
+        engine.restoreNotches (saved, 2);
+
+        std::vector<float> l ((size_t) 512, 0.01f), r ((size_t) 512, 0.01f);
+        int allocations = 0;
+
+        {
+            Watch watch;
+            engine.process (l.data(), r.data(), 512);
+            allocations = watch.count();
+        }
+
+        std::snprintf (buf, sizeof buf, "Allokationen=%d, Filter=%d",
+                       allocations, engine.getNumNotches());
+        check (allocations == 0, "State-Restore ohne Allokation", buf);
+        check (engine.getNumNotches() == 2, "State-Restore setzt beide Filter im Callback", buf);
+    }
+}
+
 // Measures the response of a manual notch instead of reading its coefficients:
 // this is the actual audio effect, not the intent.
 static void testNotchResponse()
@@ -2794,6 +2961,7 @@ int main()
     testAntiPhaseStereo();
     testNegativeCorpus();
     testEngineRobustness();
+    testProcessDoesNotAllocate();
 
     std::printf ("\n-----------------------------\n");
     std::printf ("%d Checks, %d Fehler\n", gChecks, gFailures);

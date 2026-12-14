@@ -297,12 +297,13 @@ lädt alles als Artifact hoch:
 Zusätzlich prüft der Lauf die Skripte (`bash -n`) und führt einen Smoke-Test der
 Trainings-Pipeline aus: 12 synthetische Patches mit Shape-, Wertebereichs- und
 Positiv-Label-Prüfung. Damit ist `training/synthesize.py` nicht nur syntaktisch
-abgesichert. Das VST3 wird zusätzlich mit **pluginval 2.0.0-beta3** (Stufen 5–8, ohne
-GUI-Tests) auf Lifecycle, Zustand, Parameter und Audio geprüft; ein Fehlschlag
-bricht den Lauf ab. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
+abgesichert. Das VST3 wird zusätzlich mit **pluginval 2.0.0-beta3** (Stufen 5–10,
+ohne GUI-Tests) auf Lifecycle, Zustand, Parameter und Audio geprüft; ein
+Fehlschlag bricht den Lauf ab. Stufe 9 prüft, dass `processBlock` nicht
+allokiert; Stufe 10 hat in beta3 keinen weiteren Test und läuft trotzdem mit. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
 121 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
 fünf Release-Assets stimmen mit `SHA256SUMS` überein. Der aktuelle lokale Stand
-hat **202 Checks**. Die CI prüft Universal-Build, pluginval Stufen 5–8, auval,
+hat **216 Checks**. Die CI prüft Universal-Build, pluginval Stufen 5–10, auval,
 Installer und Rolling-Release; den jeweils letzten Stand zeigt der Actions-Tab.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
@@ -600,6 +601,8 @@ Geprüft werden unter anderem:
 * fester Zustand: nur gesperrte Filter werden gespeichert, dynamische nicht
 * Koeffizienten-Smoothing: ein verschobener fester Filter erreicht die neue
   Frequenz und die volle Tiefe (−24 dB gemessen), statt dazwischen zu frieren
+* keine Allokation im Audio-Callback: 44,1/48/96 kHz, Blöcke 64/256/1024,
+  manueller Filter und Host-State-Restore laufen im Callback ohne `new`
 * Reset entfernt alle Notches
 
 Der Host-Zustand hat einen eigenen Roundtrip-Test (`tests/state_test.cpp`,
@@ -621,7 +624,7 @@ g++ -O1 -std=c++20 -I "$JUCE/modules" -I Source \
 /tmp/defb_state_codec
 ```
 
-Aktueller Stand: **202 DSP-Checks und 56 State-Checks, 0 Fehler**. Davon laufen
+Aktueller Stand: **216 DSP-Checks und 56 State-Checks, 0 Fehler**. Davon laufen
 28 State-Checks lokal als Codec-Teil; die 28 AudioProcessor-Checks baut und
 fährt die CI.
 

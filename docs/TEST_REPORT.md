@@ -1,6 +1,6 @@
 # Test Report
 
-Ausgeführt am 2026-12-13 in der Linux-VM.
+Ausgeführt am 2026-12-14 in der Linux-VM.
 
 ## Befehl
 
@@ -19,13 +19,14 @@ Zusätzlich: `-fsyntax-only` mit `-Wall -Wextra` für
 
 | Bereich | Checks | Ergebnis |
 | --- | --- | --- |
-| Gesamt | 202 | **0 Fehler** |
+| Gesamt | 216 | **0 Fehler** |
 | ResonanceNet-S | 6 | C++-Inferenz = PyTorch (1,8e-7); 8,30 ms/Patch (Wanduhr, M3); Gate: CPU-Zeit < 10 ms |
 | Ablation (48 kHz) | 3 | Netz F1 1,00 / FPR 0,00, Heuristik F1 0,67 / FPR 1,00 (32 Engine-Patches) |
 | Hochrate 96/192 kHz | 24 | Patch-Fenster 1,365 s, FFT 4096/8192, Ablation F1 1,00 / FPR 0,00 |
 | History/Filter-Datei | 18 | Ereignisse, CSV/JSON, Filter-CSV-Roundtrip, Phantom-Release und Gegenfall |
 | Manager-Layout | 24 | Mindest-, Standard-, breite und Maximalgröße ohne Überlappung |
 | Host-Zustand (Codec) | 28 | XML-Roundtrip, Defaults, Kappung, fremder Zustand, leere Liste |
+| Echtzeit-Allokation | 14 | `process()` ohne Allokation bei 44,1/48/96 kHz, Blöcken 64/256/1024, manuellem Filter und State-Restore |
 
 Enthalten sind unter anderem:
 
@@ -66,6 +67,11 @@ Enthalten sind unter anderem:
 * **Filter Manager**: Filter-CSV mit Frequenz, Q, Tiefe, Manuell- und
   Sperr-Flag wird vollständig zurückgelesen; Semikolon und Kommentarzeilen
   werden akzeptiert.
+* **Echtzeit-Allokation** (Spiegel von pluginval Stufe 9): Der Test ersetzt
+  `operator new` und zählt Allokationen auf dem aufrufenden Thread. `process()`
+  allokiert bei 44,1/48/96 kHz und den Blöcken 64/256/1024 nichts, auch nicht
+  beim Anwenden eines manuellen Filters oder eines Host-State-Restores. Der
+  Ausgang bleibt endlich.
 
 ## Nicht ausgeführt (Blocker)
 
@@ -75,8 +81,10 @@ Enthalten sind unter anderem:
   `defb_state_tests` baut und läuft deshalb in der macOS-CI. Lokal ausgeführt
   ist der Codec-Teil (28 Checks, 0 Fehler).
 
-* pluginval lokal nicht ausgeführt; CI-Lauf `49103437752` (Commit `56ea92c`)
-  fährt die Stufen 5–8 mit pluginval 2.0.0-beta3 grün. Stufe 9/10 bleibt offen.
+* pluginval lokal nicht ausgeführt (kein macOS). Die CI fährt mit pluginval
+  2.0.0-beta3 jetzt die Stufen 5–10; Stufe 9 prüft die Allokation im
+  Audio-Callback am gebauten VST3. Stufe 10 hat in beta3 keinen weiteren Test
+  und läuft als Wiederholung mit.
 * Die drei Bool-Schalter sind zweistufige `AudioParameterChoice` (JUCE 8 speichert
   rohe Host-Werte sonst als 0,8136). pluginval prüft State/Automation, nicht die
   GUI-Toggle-Bedienung; die GUI wurde nicht gerendert.

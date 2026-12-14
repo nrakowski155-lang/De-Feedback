@@ -1,6 +1,6 @@
 # Entwicklungsstand
 
-Stand: 2026-12-13. Nächster Schritt steht am Ende.
+Stand: 2026-12-14. Nächster Schritt steht am Ende.
 
 ## Phase
 
@@ -13,7 +13,7 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 ## Abgeschlossen und verifiziert
 
 * Repository-Audit (`docs/PRODUCTION_AUDIT.md`).
-* Testbasis: 202 DSP-Checks plus 56 State-Checks, 0 Fehler (Befehle in
+* Testbasis: 216 DSP-Checks plus 56 State-Checks, 0 Fehler (Befehle in
   `docs/TEST_REPORT.md`).
 * ResonanceNet-S trainiert (104 609 Parameter), in C++ eingebettet und gegen
   PyTorch geprüft (max. Abweichung 1,8e-7). Hold-out: Band-F1 0,865,
@@ -35,7 +35,8 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 
 ## Offen (Auszug)
 
-* pluginval Stufe 9/10, Sanitizer, GUI-/Accessibility-Tests: brauchen macOS.
+* Sanitizer, GUI-/Accessibility-Tests und der Hörtest: brauchen macOS bzw.
+  echte Aufnahmen.
 * Raumprofile: CSV-Export/Import im Manager vorhanden; ein Profilbrowser mit Namen/Kategorien fehlt.
 * Hybrid-, Setup/Ring-Out- und Protect-Modus; Restore nur nach Machbarkeit.
 * Windows-Build, AAX/CLAP-Analyse.
@@ -45,9 +46,9 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 ## Nächster konkreter Schritt
 
 Raumprofile sind als CSV-Dateien über EXP/IMP nutzbar (Dateiname = Profilname).
-Pluginval 5–8 und auval sind in der macOS-CI grün. Als Nächstes folgen ein
+Pluginval 5–10 und auval sind in der macOS-CI grün. Als Nächstes folgen ein
 Profilbrowser und die Sichtprüfung des GUI bei 100/150/200 % Skalierung. Die Phase-3-Datenmodelle sind ohne macOS testbar und jetzt
-durch 202 Checks abgedeckt.
+durch 216 Checks abgedeckt.
 
 ## Build und Test
 
