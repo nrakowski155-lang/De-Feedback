@@ -19,7 +19,7 @@ Low und High), Modus-Schalter (Off/Hunt/Dynamic/Analyze/Manual), den
 Noise-Modus (Speech/Vocals/Music), Music-Guard-, AI-, AUTO-Q- und
 LOCK-Schalter sowie CLEAR- und MANAGER-Knöpfe. Eine Statuszeile über dem
 Footer zeigt Notches, KI-Status und – bei aktiver Rauschunterdrückung –
-„DENOISE 18 dB SPEECH +42,7 ms“ (oder „STANDBY“ in Analyze/Manual/Off).
+„DENOISE 18 dB SPEECH +42.6 ms“ (oder „STANDBY“ in Analyze/Manual/Off).
 Filter lassen sich per Doppelklick setzen, mit der
 Maus ziehen, per Mausrad in Q ändern und per Rechtsklick einzeln löschen.
 Der **MANAGER**-Knopf öffnet eine Liste aller Filter und die Feedback History:
@@ -46,7 +46,8 @@ Netz B ist standardmäßig aus (0 dB, 0 Samples Latenz), in acht Werkspresets
 voreingestellt und im Editor über **DENOISE** und **SPEECH / VOCALS / MUSIC**
 steuerbar. Aktiv (nur Hunt/Dynamic) fügt sie 2047 Samples (42,65 ms bei
 48 kHz) Latenz hinzu und meldet das dem Host; Details in
-[AI_ARCHITECTURE.md](AI_ARCHITECTURE.md).
+[AI_ARCHITECTURE.md](AI_ARCHITECTURE.md). Der Regler arbeitet in 1-dB-Schritten,
+damit Anzeige und Audio-Wert immer übereinstimmen.
 
 ---
 
@@ -299,7 +300,7 @@ neu starten.
 
 `.github/workflows/build-macos.yml` läuft bei jedem Push auf `main`, bei Pull
 Requests und manuell (`workflow_dispatch`). Der Job baut auf `macos-15` ein
-Universal-Binary (arm64 + x86_64), führt die DSP-Tests aus, installiert das AU
+Universal-Binary (arm64 + x86_64), führt die DSP-, Noise- und State-Tests aus, installiert das AU
 über `scripts/install-macos.sh`, validiert es mit `auval`, deinstalliert es
 wieder über `scripts/uninstall-macos.sh`, baut Installer-/Deinstaller-Pakete und
 lädt alles als Artifact hoch:
@@ -319,9 +320,10 @@ Fehlschlag bricht den Lauf ab. Stufe 9 prüft, dass `processBlock` nicht
 allokiert; Stufe 10 hat in beta3 keinen weiteren Test und läuft trotzdem mit. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
 121 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
 fünf Release-Assets stimmen mit `SHA256SUMS` überein. Der aktuelle lokale Stand
-hat **224 DSP-Checks, 32 Noise-Checks und 73 State-Checks (28 Codec + 45
-AudioProcessor)**. Die CI prüft Universal-Build, pluginval Stufen 5–10, auval,
-Installer und Rolling-Release; den jeweils letzten Stand zeigt der Actions-Tab.
+hat **224 DSP-Checks, 33 Noise-Checks und 73 State-Checks (28 Codec + 45
+AudioProcessor)**. Die CI führt DSP-, Noise- und State-Tests aus und prüft
+Universal-Build, pluginval Stufen 5–10, auval, Installer und Rolling-Release;
+den jeweils letzten Stand zeigt der Actions-Tab.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
 Nach dem Download aus GitHub die Quarantäne entfernen:
@@ -465,7 +467,7 @@ wirksame Latenz; in Analyze, Manual und Off ist die Stufe inaktiv (STANDBY).
 | Music Guard | an/aus | an | Harmonischen-/Wachstums-/Pegelprüfung |
 | AI Assist | an/aus | an | ResonanceAI-Bandmaske als zusätzliche Evidenz |
 | Auto Q | an/aus | an | Q aus der gemessenen Peak-Breite (4096-FFT), begrenzt durch Width |
-| Noise Reduction | 0–24 dB | 0 dB (OFF) | Network-B-Rauschunterdrückung; 0 dB = Bypass mit 0 Samples Latenz |
+| Noise Reduction | 0–24 dB (1-dB-Schritte) | 0 dB (OFF) | Network-B-Rauschunterdrückung; 0 dB = Bypass mit 0 Samples Latenz |
 | Noise Mode | Speech / Vocals / Music | Speech | Schutzschwelle 0,85 / 0,50 / 0,25 und Kappung 100 / 80 / 50 % der Absenkung |
 
 **Fixe Filter:** Der LOCK-Schalter friert alle aktuell aktiven Filter ein. Ein
@@ -648,7 +650,7 @@ g++ -O1 -std=c++20 -I "$JUCE/modules" -I Source \
 /tmp/defb_state_codec
 ```
 
-Aktueller Stand: **224 DSP-Checks, 32 Noise-Checks und 73 State-Checks (28
+Aktueller Stand: **224 DSP-Checks, 33 Noise-Checks und 73 State-Checks (28
 Codec + 45 AudioProcessor), 0 Fehler**. Die AudioProcessor-Stufe wurde in der
 Linux-VM mit JUCE 8.0.9 gebaut und ausgeführt; die macOS-CI baut und fährt sie
 ebenfalls. Sie prüft zusätzlich, dass `processBlock` – auch mit aktiver

@@ -388,6 +388,12 @@ namespace
             buffer.clear();
             processor.processBlock (buffer, midi);
         }
+
+        // processBlock() publishes a changed host latency lock-free; the
+        // processor's 25 ms message-thread timer applies it via
+        // setLatencySamples(). Let that timer fire synchronously in the test.
+        juce::Thread::sleep (35);
+        juce::Timer::callPendingTimersSynchronously();
     }
 
     // pluginval strictness level 9 disables allocations around processBlock().

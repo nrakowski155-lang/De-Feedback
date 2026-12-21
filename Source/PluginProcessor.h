@@ -10,7 +10,8 @@
 
 class AiWorkerThread;
 
-class DeFeedbackAudioProcessor : public juce::AudioProcessor
+class DeFeedbackAudioProcessor : public juce::AudioProcessor,
+                                  private juce::Timer
 {
 public:
     DeFeedbackAudioProcessor();
@@ -66,6 +67,10 @@ public:
 private:
     friend class AiWorkerThread;
 
+    // Message thread: applies a changed host latency (never called from the
+    // audio thread; processBlock only publishes the value lock-free).
+    void timerCallback() override;
+
     // Reads the current parameter values into the engine's plain struct.
     // Called on the audio thread: no allocation, no locks.
     defb::Parameters collectParameters() const;
@@ -84,7 +89,8 @@ private:
     juce::String aiModelName    { "Builtin" };
     juce::String aiComputeName  { "CPU" };
     int currentProgram = 0;
-    int reportedLatency = 0; // last latency handed to the host
+    int reportedLatency = 0;            // message thread only: last latency handed to the host
+    std::atomic<int> pendingLatency { 0 }; // written by the audio thread, read by the timer
 
     std::atomic<float> aiInferenceMs { 0.0f };
     std::atomic<bool>  aiModelReady  { false };

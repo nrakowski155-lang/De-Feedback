@@ -284,11 +284,13 @@ public:
     // True when the noise stage actually processes audio: reduction > 0.05 dB
     // in Hunt or Dynamic. Analyze, Manual and Off keep the audio untouched and
     // therefore report zero latency even while a reduction value is stored.
-    bool isNoiseStageActive() const noexcept
+    // Single source of truth for the engine, the processor and the AI worker.
+    static bool isNoiseStageActive (const Parameters& p) noexcept
     {
-        return params_.noiseReductionDb > 0.05f
-            && (params_.mode == Mode::Hunt || params_.mode == Mode::Dynamic);
+        return p.noiseReductionDb > 0.05f
+            && (p.mode == Mode::Hunt || p.mode == Mode::Dynamic);
     }
+    bool isNoiseStageActive() const noexcept { return isNoiseStageActive (params_); }
     int  getNoiseLatencySamples() const noexcept
     {
         return isNoiseStageActive() ? noise_.getLatencySamples() : 0;

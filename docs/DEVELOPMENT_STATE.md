@@ -13,15 +13,17 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 ## Abgeschlossen und verifiziert
 
 * Repository-Audit (`docs/PRODUCTION_AUDIT.md`).
-* Testbasis: 224 DSP-Checks, 32 Noise-Checks und 73 State-Checks (28 Codec +
-  45 AudioProcessor), **329 Checks, 0 Fehler** (Befehle in
+* Testbasis: 224 DSP-Checks, 33 Noise-Checks und 73 State-Checks (28 Codec +
+  45 AudioProcessor), **330 Checks, 0 Fehler** (Befehle in
   `docs/TEST_REPORT.md`).
 * **Network B (NoiseNet-S + NoiseSuppressor):** NoiseNet-S (104 609 Parameter)
   und hybrider NoiseSuppressor mit Stimmschutz-Kurve (Schwellen Speech 0,85 /
   Vocals 0,50 / Music 0,25), klassischem Fallback, 2047 Samples Latenz nur in
   Hunt/Dynamic; Editor mit DENOISE-Regler, SPEECH/VOCALS/MUSIC-Tasten und
   Statuszeile; 8 von 18 Werkspresets aktivieren Netz B; Latenzmeldung wird
-  zur Laufzeit synchronisiert (`setLatencySamples` nur bei Änderung).
+  zur Laufzeit synchronisiert: `processBlock()` veröffentlicht sie nur
+  lock-free, ein 25-ms-Timer auf dem Message-Thread ruft `setLatencySamples()`
+  bei Änderung. Die macOS-CI führt jetzt auch `defb_noise_tests` aus.
 * JUCE-8.0.9-Build in der Linux-VM: `defb_state_tests` kompiliert und linkt
   `PluginProcessor.cpp` und `PluginEditor.cpp`; Editor offscreen bei 840×580
   und 672×464 gerendert und gesichtet (kein nativer macOS-Test).
@@ -60,7 +62,7 @@ Netz B ist im Editor und in den Presets bedienbar. Push auf `main` und
 macOS-CI-Lauf (Build, `auval`, pluginval 5–10, PKG, Rolling-Release) stehen als
 nächster Schritt an; danach folgen der Hörtest in Logic Pro und die native
 macOS-Sichtprüfung bei 100/150/200 % Skalierung. Die Phase-3-Datenmodelle sind
-durch 224 DSP- und 32 Noise-Checks abgedeckt.
+durch 224 DSP- und 33 Noise-Checks abgedeckt.
 
 ## Build und Test
 

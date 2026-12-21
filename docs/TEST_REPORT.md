@@ -27,9 +27,9 @@ X11-Kern, FreeType, Fontconfig und zlib aus Ubuntu-Paketen extrahiert
 | Bereich | Checks | Ergebnis |
 | --- | --- | --- |
 | DSP/ResonanceAI (`tests/dsp_test.cpp`) | 224 | **0 Fehler** |
-| Netz B / NoiseSuppressor (`tests/noise_test.cpp`) | 32 | **0 Fehler** |
+| Netz B / NoiseSuppressor (`tests/noise_test.cpp`) | 33 | **0 Fehler** |
 | State-Tests (`tests/state_test.cpp`) | 73 | **0 Fehler** (28 Codec + 45 AudioProcessor) |
-| Summe lokal ausgeführt | **329** | **0 Fehler** |
+| Summe lokal ausgeführt | **330** | **0 Fehler** |
 
 ### DSP-Korpus (unverändert, 224 Checks)
 
@@ -49,7 +49,7 @@ Enthalten sind unter anderem:
 * Echtzeit-Allokation: `process()` ohne Allokation bei 44,1/48/96 kHz, Blöcken
   64–1024, manuellem Filter, State-Restore und aktivem Notch.
 
-### Netz B / NoiseSuppressor (32 Checks)
+### Netz B / NoiseSuppressor (33 Checks)
 
 * NoiseNet-S: C++-Inferenz = PyTorch (max. Presence-Diff und Clip-Diff unter
   5e-4), Inferenzbudget p95 unter 10 ms CPU-Zeit, nullptr-Fall.
@@ -59,9 +59,11 @@ Enthalten sind unter anderem:
   Bänder mit Quellsignal (0,00 dB); klassischer Fallback ohne KI-Maske
   unterdrückt stationäres Rauschen (−10,3 dB nach 6 s).
 * **Stimmschutz:** Presence 0,9 im Stimmband (300–3300 Hz) → **0,00 dB** bei
-  1 kHz, gleichzeitig Rauschband bei 7,5 kHz (Presence 0) → −12 dB. Speech
-  Presence 0,5 → −2,03 dB; Vocals Presence 0,5 → 0,00 dB; Vocals Presence 0,1
-  → −6,14 dB.
+  1 kHz; gleichzeitig werden schmalbandige Rauschlinien bei 7,5 kHz und
+  12 kHz (Presence 0) um je **−12,00 dB** abgesenkt (vorher −9,0 / −6,0 dB,
+  weil das Band-Gate die Nachbarbänder der Linie stumm schaltete; jetzt nutzt
+  das Gate den lautesten Bin des Frames). Speech Presence 0,5 → −2,03 dB;
+  Vocals Presence 0,5 → 0,00 dB; Vocals Presence 0,1 → −6,14 dB.
 * Engine-Integration: Dämpfung −27,9 dB mit frischer KI-Maske; 0 Allokationen
   im Audio-Thread; Analyze bleibt mit aktivem Netz B bit-exakt.
 * Latenz-API: Hunt/Dynamic mit 12 dB → Stufe aktiv, 2047 Samples (42,65 ms);
@@ -76,7 +78,11 @@ Enthalten sind unter anderem:
 * Latenz-Synchronisation: Vollband-Preset (6 dB Music) meldet 2047 Samples,
   Live-Vocal-Preset (0 dB) 0 Samples; Podcast Studio (18 dB Speech) 2047;
   Analyze/Manual 0; Hunt 2047; 0 dB 0; 9 dB Vocals 2047. Nach dem Roundtrip
-  wieder 2047 Samples.
+  wieder 2047 Samples. Der Audio-Callback veröffentlicht die Latenz nur
+  lock-free (`pendingLatency`); der 25-ms-Timer auf dem Message-Thread setzt
+  `setLatencySamples()` (im Test über `Timer::callPendingTimersSynchronously`).
+* Gültige Werte: `noiseReduction` 0–24 dB in 1-dB-Schritten, `noiseMode` 0–2,
+  Default 0 dB/Speech.
 * Alle 18 Werkspresets: Latenz passt zu Modus und Noise-Einstellung, Werte in
   den gültigen Bereichen; genau 8 Presets aktivieren die Noise Reduction.
 * `processBlock` mit aktivem NoiseSuppressor: 0 Allokationen (Positivkontrolle
@@ -104,8 +110,10 @@ Accessibility auf macOS stehen aus.
 
 ## Nicht ausgeführt (Blocker)
 
-* macOS-CI (universeller AU/VST3-Build, `auval`, pluginval Stufen 5–10, PKG,
-  Rolling-Release) – läuft auf GitHub Actions, nicht in dieser VM.
+* macOS-CI (universeller AU/VST3-Build, DSP-/Noise-/State-Tests, `auval`,
+  pluginval Stufen 5–10, PKG, Rolling-Release) – läuft auf GitHub Actions,
+  nicht in dieser VM. Der Workflow führt seit dieser Sitzung auch
+  `defb_noise_tests` aus (Schritt „Run noise tests“).
 * Logic Pro / echtes AU-Laden, Monitorbetrieb, echter Hörtest mit Stimme und
   Raum: keine Hardware, kein macOS, keine lizenzierten Aufnahmen.
 * Native macOS-Darstellung des Editors, Accessibility- und Skalierungstest.

@@ -33,7 +33,7 @@ existiert, mit Vertrag, Herkunft, Prüfstatus und Ersetzungsregel.
 | Training | `training/train_noise.py`, Seed 20261220, 24 Epochen, synthetisch; Checkpoint `training/checkpoints/noise_net_s.pt` (gitignored), SHA-256 `b654bb2f…` |
 | Metriken | Hold-out 200 Patches: P 0,682 / R 0,962 / F1 0,798, Noise-Only-Recall 0,974 |
 | Integration | `Source/ai/NoiseMaskModel.cpp` → `Source/dsp/NoiseSuppressor.cpp` → `defb::Engine`; Worker-Thread; 2047 Samples Latenz, wenn die Stufe in Hunt/Dynamic läuft (0 Samples in Bypass, Analyze, Manual, Off) |
-| Status | **aktiv (Opt-in)**, Standard `noiseReduction = 0` = Bypass; 8 von 18 Werkspresets aktivieren es; Editor: Regler DENOISE + Tasten SPEECH/VOCALS/MUSIC; geprüft in `tests/noise_test.cpp` (32 Checks, C++ = PyTorch 2,38e-7) und `tests/state_test.cpp` (Latenz-Sync, Presets) |
+| Status | **aktiv (Opt-in)**, Standard `noiseReduction = 0` = Bypass; 8 von 18 Werkspresets aktivieren es; Editor: Regler DENOISE + Tasten SPEECH/VOCALS/MUSIC; geprüft in `tests/noise_test.cpp` (33 Checks, C++ = PyTorch 2,38e-7) und `tests/state_test.cpp` (Latenz-Sync, Presets) |
 
 ## Nicht aktive / geplante Modelle
 

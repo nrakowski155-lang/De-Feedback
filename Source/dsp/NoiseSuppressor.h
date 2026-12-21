@@ -94,6 +94,12 @@ public:
     // band gains (no AI). Only call while not processing audio.
     static float overlapAddNormalisation (const float* window) noexcept;
 
+    // Centre frequency of a mel band in Hz (same map the stage uses).
+    float getBandCentreHz (int band) const noexcept
+    {
+        return band >= 0 && band < kNumBands ? bandFreq_[(size_t) band] : 0.0f;
+    }
+
 private:
     void processFrame() noexcept;
     void absorbMask() noexcept;

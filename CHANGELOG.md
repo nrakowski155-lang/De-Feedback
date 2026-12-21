@@ -12,6 +12,13 @@
   * Beim Moduswechsel Hunt → Analyze → Hunt wurde der STFT-Puffer der
     Noise-Stufe nicht geleert; die Stufe setzt ihn jetzt beim Ein-/Ausstieg
     zurück und liefert kein altes Audio.
+  * Das Pegel-Gate der Noise-Stufe nutzte den Bandpegel; Nachbarbänder einer
+    schmalbandigen Rauschlinie bekamen fast 0 dB, und die 3-Band-Glättung
+    verdünnte die Absenkung (7,5 kHz → −9 dB, 12 kHz → −6 dB statt −12 dB).
+    Das Gate nutzt jetzt den lautesten Bin des Frames: 7,5 und 12 kHz →
+    −12,00 dB. Der DENOISE-Parameter hat 1-dB-Schritte, damit Anzeige und
+    Audio-Wert übereinstimmen; der AI-Worker und die Engine nutzen dieselbe
+    Regel `Engine::isNoiseStageActive(Parameters)`.
 * **Sample-Rate-Lücke von ResonanceNet-S:** Bei 96/192 kHz schrumpfte das
   64-Frame-Fenster auf ein Drittel bzw. ein Viertel der Trainingszeit. Die
   Engine dezimiert AI-Frames jetzt (1/2/4) und nutzt eine rate-abhängige
@@ -32,20 +39,23 @@
 * **Netz B im Editor und in den Presets (2026-12-21):** 7. Hauptregler
   **DENOISE** (0–24 dB, „OFF“ bei 0), Tasten **SPEECH / VOCALS / MUSIC** in der
   unteren Reihe, Statuszeile über dem Footer mit dB, Modus und wirksamer
-  Latenz („DENOISE 18 dB SPEECH +42,7 ms“ bzw. „STANDBY“), Tooltips und
+  Latenz („DENOISE 18 dB SPEECH +42.6 ms“ bzw. „STANDBY“), Tooltips und
   Untertitel „NOISE AI“. Acht der 18 Werkspresets aktivieren Netz B (Studio
   Dynamic 12/Vocals, Speech 12/Speech, Full Band 6/Music, Choir & Ensemble
   6/Music, Worship 6/Music, Conference 12/Speech, Podcast Studio 18/Speech,
   Singer-Songwriter 9/Vocals); die übrigen bleiben bei 0 dB/Speech.
 * **Latenz-Synchronisation zur Laufzeit:** `Engine::isNoiseStageActive()` und
   `getNoiseLatencySamples()` liefern 0 außer in Hunt/Dynamic mit Reduktion
-  > 0,05 dB. Das Plugin setzt die Latenz in `prepareToPlay()` und aktualisiert
-  sie über `setLatencySamples()` nur bei Änderung (Modus, Reduktion, Preset,
-  Host-State); der AI-Worker läuft für Netz B nur bei aktiver Stufe.
+  > 0,05 dB. Das Plugin setzt die Latenz in `prepareToPlay()`; ändert sie sich
+  zur Laufzeit (Modus, Reduktion, Preset, Host-State), veröffentlicht
+  `processBlock()` sie nur lock-free und ein 25-ms-Timer auf dem Message-Thread
+  ruft `setLatencySamples()` bei Änderung – kein Host-Aufruf im Audio-Callback.
+  Der AI-Worker läuft für Netz B nur bei aktiver Stufe.
 * `tests/noise_test.cpp` um Stimmschutz-, Latenz-API- und
-  Reaktivierungs-Checks erweitert (32 Checks); `tests/state_test.cpp` prüft
+  Reaktivierungs-Checks erweitert (33 Checks); `tests/state_test.cpp` prüft
   Latenz 0 ↔ 2047, alle 18 Presets und die neuen Parameter im Roundtrip
-  (73 Checks: 28 Codec + 45 AudioProcessor).
+  (73 Checks: 28 Codec + 45 AudioProcessor). Die macOS-CI führt jetzt auch
+  `defb_noise_tests` aus (Schritt „Run noise tests“).
 * **Closed-Loop-Simulator** (`training/simulator.py`): rekursive
   Rückkopplungsschleife über Raumimpulsantworten, 6 Raumtypen, Mikrofonbewegung,
   8 Störgeräusche, Sprache/Gesang/Musik.

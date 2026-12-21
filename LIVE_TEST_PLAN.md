@@ -87,7 +87,7 @@ passendem Material testen:
    6/Music).
 3. Mit Lüfter/Klimaanlage/Rauschen im Raum: Rauschpegel und Nutzsignal
    vergleichen (Pegel, Spektrogramm, subjektiver Höreindruck); Statuszeile
-   muss z. B. „DENOISE 12 dB SPEECH +42,7 ms“ zeigen.
+   muss z. B. „DENOISE 12 dB SPEECH +42.6 ms“ zeigen.
 4. Mit Gesang/Musik prüfen, dass Sustain und Höhen erhalten bleiben (Speech:
    Presence ≥ 0,85, Vocals ≥ 0,50, Music ≥ 0,25 schützt ein Band vollständig);
    Host-Latenzanzeige mit 2047 Samples bei 48 kHz vergleichen. Bei Wechsel auf

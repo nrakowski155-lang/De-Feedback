@@ -368,22 +368,16 @@ static void testEngineIntegration()
 }
 
 // ---------------------------------------------------------------------------
-// Band mid frequencies of the suppressor (same mel map as NoiseSuppressor).
-static std::vector<float> bandPresence (double sr, double loHz, double hiHz, float value)
+// Presence vector for the suppressor's own mel bands: `value` for every band
+// whose centre frequency lies in [loHz, hiHz], 0 elsewhere. Uses the band map
+// of the stage itself (no duplicated mel formula in the test).
+static std::vector<float> bandPresence (const NoiseSuppressor& ns, double loHz, double hiHz, float value)
 {
-    const double fLow  = std::min (100.0, sr * 0.4);
-    const double fHigh = std::min (16000.0, sr * 0.45);
-    const auto mel = [] (double f) { return 2595.0 * std::log10 (1.0 + f / 700.0); };
-    const auto hzMel = [] (double m) { return 700.0 * (std::pow (10.0, m / 2595.0) - 1.0); };
-    const double mLow  = mel (fLow);
-    const double mHigh = mel (fHigh);
-
     std::vector<float> presence ((size_t) NoiseSuppressor::kNumBands, 0.0f);
 
     for (int b = 0; b < NoiseSuppressor::kNumBands; ++b)
     {
-        const double mid = 0.5 * (hzMel (mLow + (mHigh - mLow) * (double) b / (double) NoiseSuppressor::kNumBands)
-                                + hzMel (mLow + (mHigh - mLow) * (double) (b + 1) / (double) NoiseSuppressor::kNumBands));
+        const double mid = (double) ns.getBandCentreHz (b);
         if (mid >= loHz && mid <= hiHz)
             presence[(size_t) b] = value;
     }
@@ -415,7 +409,7 @@ static double toneDbChange (double sr, NoiseMode mode, float reductionDb, float 
     ns.prepare (sr);
     ns.setParameters ({ reductionDb, mode });
 
-    const auto presence = bandPresence (sr, 0.0, sr, presenceValue);
+    const auto presence = bandPresence (ns, 0.0, sr, presenceValue);
     std::vector<float> in ((size_t) total), out;
     for (int i = 0; i < total; ++i)
         in[(size_t) i] = 0.2f * (float) std::sin (2.0 * kPi * 1000.0 * (double) i / sr);
@@ -436,34 +430,44 @@ static void testVoiceProtectionAndLatency()
 
     // Voice protection: speech mode, 12 dB, presence 0.9 in the voice band
     // (300..3300 Hz) and 0 elsewhere. The voice tone must stay untouched while
-    // the tone in a noise-only band is attenuated.
+    // tones in noise-only bands (7.5 and 12 kHz) get the full 12 dB - including
+    // the narrowband case where the neighbouring bands are far quieter than
+    // the tone itself (regression for the former -6 dB / -9 dB dilution).
     {
         NoiseSuppressor ns;
         ns.prepare (sr);
         ns.setParameters ({ 12.0f, NoiseMode::speech });
 
-        const auto presence = bandPresence (sr, 300.0, 3300.0, 0.9f);
+        const auto presence = bandPresence (ns, 300.0, 3300.0, 0.9f);
         std::vector<float> in ((size_t) total), out;
         for (int i = 0; i < total; ++i)
         {
             const double t = (double) i / sr;
             in[(size_t) i] = 0.2f * (float) std::sin (2.0 * kPi * 1000.0 * t)
-                           + 0.2f * (float) std::sin (2.0 * kPi * 7500.0 * t);
+                           + 0.2f * (float) std::sin (2.0 * kPi * 7500.0 * t)
+                           + 0.2f * (float) std::sin (2.0 * kPi * 12000.0 * t);
         }
 
         runSuppressor (ns, in, out, presence);
 
-        const double voiceBefore = toneAmplitude (in, 1000.0, sr, 4096, 16000);
-        const double voiceAfter  = toneAmplitude (out, 1000.0, sr, (size_t) (total - sr / 2), (size_t) total);
-        const double voiceDb = 20.0 * std::log10 (std::max (voiceAfter, 1e-9) / std::max (voiceBefore, 1e-9));
+        const auto levelDb = [&] (double freq)
+        {
+            const double before = toneAmplitude (in, freq, sr, 4096, 16000);
+            const double after  = toneAmplitude (out, freq, sr, (size_t) (total - sr / 2), (size_t) total);
+            return 20.0 * std::log10 (std::max (after, 1e-9) / std::max (before, 1e-9));
+        };
+
+        const double voiceDb = levelDb (1000.0);
         std::snprintf (buf, sizeof buf, "%.2f dB bei 1 kHz (Presence 0,9)", voiceDb);
         check (std::abs (voiceDb) < 0.3, "Stimmband (Presence 0,9) bleibt unangetastet", buf);
 
-        const double noiseBefore = toneAmplitude (in, 7500.0, sr, 4096, 16000);
-        const double noiseAfter  = toneAmplitude (out, 7500.0, sr, (size_t) (total - sr / 2), (size_t) total);
-        const double noiseDb = 20.0 * std::log10 (std::max (noiseAfter, 1e-9) / std::max (noiseBefore, 1e-9));
+        const double noiseDb = levelDb (7500.0);
         std::snprintf (buf, sizeof buf, "%.2f dB bei 7,5 kHz (Presence 0)", noiseDb);
-        check (noiseDb < -9.0, "Rauschband ohne Presence wird weiter gedaempft", buf);
+        check (noiseDb < -10.5, "Rauschband 7,5 kHz ohne Presence wird voll gedaempft", buf);
+
+        const double highDb = levelDb (12000.0);
+        std::snprintf (buf, sizeof buf, "%.2f dB bei 12 kHz (Presence 0)", highDb);
+        check (highDb < -10.5, "Rauschband 12 kHz ohne Presence wird voll gedaempft", buf);
     }
 
     // Smooth voice-protection curve (Speech threshold 0.85, quadratic weight):

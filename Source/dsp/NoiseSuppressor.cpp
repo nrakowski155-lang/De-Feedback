@@ -253,6 +253,18 @@ void NoiseSuppressor::processFrame() noexcept
     const float scale = modeScale (params_.mode);
     float maxReduction = 0.0f;
 
+    // Frame-wide level gate: below ~80 dBFS program level there is nothing
+    // audible to clean. The gate must use the loudest bin of the frame, not the
+    // level of each band: with a per-band gate, the bands around a narrowband
+    // noise line get (almost) zero gain, and the 3-band smoothing below then
+    // dilutes the cut of the line's own band (a lone 12 kHz line came out at
+    // -6 dB instead of -12 dB).
+    float frameMaxDb = -120.0f;
+    for (int k = 0; k < kNumBins; ++k)
+        frameMaxDb = std::max (frameMaxDb, db_[(size_t) k]);
+
+    const float noiseGate = std::clamp ((frameMaxDb + 80.0f) / 20.0f, 0.0f, 1.0f);
+
     std::array<float, kNumBands> bandGainDb {};
 
     for (int b = 0; b < kNumBands; ++b)
@@ -282,9 +294,6 @@ void NoiseSuppressor::processFrame() noexcept
         // completely untouched (see presenceOpenness). Music mode therefore
         // protects every band with any clear wanted-source evidence.
         const float openness = presenceOpenness (presence, params_.mode);
-
-        // Below ~80 dBFS absolute there is nothing audible to clean.
-        const float noiseGate = std::clamp ((level + 80.0f) / 20.0f, 0.0f, 1.0f);
 
         bandGainDb[(size_t) b] = -reduction * openness * noiseGate;
     }
