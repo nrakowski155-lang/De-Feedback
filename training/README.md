@@ -24,6 +24,28 @@ synthesize.py  →  train.py  →  export_coreml.py  →  benchmark_coreml.py
 > dataset is synthetic; real recordings are still required for a production
 > release.
 
+## Network B and the closed-loop simulator (2026-12-21)
+
+```bash
+# realistic recursive room feedback (no added sines). --scene list shows rooms
+python3 training/simulator.py --scene church --seconds 6 --program music \
+    --noise pink --out /tmp/church.wav
+
+# NoiseNet-S: presence of wanted sources per band, exported to the C++ plugin
+python3 training/train_noise.py --train 600 --val 120 --test 200 --epochs 24
+python3 training/train_noise.py --resume        # continue an interrupted run
+
+# pruning / dynamic INT8 study
+python3 training/optimize_noise.py
+```
+
+Outputs: `Source/ai/NoiseWeights.h`, `tests/NoiseReference.h`,
+`training/checkpoints/noise_net_s.pt`, `noise_metrics.json`,
+`noise_optimization.json`. The C++ inference is `Source/ai/NoiseMaskModel.cpp`;
+the hybrid DSP stage is `Source/dsp/NoiseSuppressor.cpp` (latency 2047 samples
+when enabled). See `AI_ARCHITECTURE.md`, `TRAINING_GUIDE.md`,
+`BENCHMARKS.md` and `MODEL_REGISTRY.md` at the repository root.
+
 ## 0. Embedded model (shipped)
 
 ```bash

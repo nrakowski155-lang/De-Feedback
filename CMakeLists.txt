@@ -55,8 +55,10 @@ target_sources(DeFeedback PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/dsp/DeFeedbackEngine.cpp
+    Source/dsp/NoiseSuppressor.cpp
     Source/ai/MaskModel.cpp
-    Source/ai/NeuralMaskModel.cpp)
+    Source/ai/NeuralMaskModel.cpp
+    Source/ai/NoiseMaskModel.cpp)
 
 if (APPLE AND DEFB_WITH_COREML)
     target_sources(DeFeedback PRIVATE Source/ai/CoreMlMaskModel.mm)
@@ -88,8 +90,10 @@ if (DEFB_BUILD_TESTS)
     add_executable(defb_dsp_tests
         tests/dsp_test.cpp
         Source/dsp/DeFeedbackEngine.cpp
+        Source/dsp/NoiseSuppressor.cpp
         Source/ai/MaskModel.cpp
-        Source/ai/NeuralMaskModel.cpp)
+        Source/ai/NeuralMaskModel.cpp
+        Source/ai/NoiseMaskModel.cpp)
     target_include_directories(defb_dsp_tests PRIVATE Source Source/dsp Source/ai tests)
     set_target_properties(defb_dsp_tests PROPERTIES CXX_STANDARD 20)
 
@@ -97,13 +101,26 @@ if (DEFB_BUILD_TESTS)
     # factory presets and the engine's fixed filters. It needs the JUCE modules
     # the plug-in uses; tests/state_test.cpp also builds without JUCE's audio
     # processor layer (see docs/TESTING.md) and then covers the codec only.
+    # Network B (NoiseNet-S + hybrid noise suppressor) verification.
+    add_executable(defb_noise_tests
+        tests/noise_test.cpp
+        Source/dsp/DeFeedbackEngine.cpp
+        Source/dsp/NoiseSuppressor.cpp
+        Source/ai/MaskModel.cpp
+        Source/ai/NeuralMaskModel.cpp
+        Source/ai/NoiseMaskModel.cpp)
+    target_include_directories(defb_noise_tests PRIVATE Source Source/dsp Source/ai tests)
+    set_target_properties(defb_noise_tests PROPERTIES CXX_STANDARD 20)
+
     add_executable(defb_state_tests
         tests/state_test.cpp
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/dsp/DeFeedbackEngine.cpp
+        Source/dsp/NoiseSuppressor.cpp
         Source/ai/MaskModel.cpp
-        Source/ai/NeuralMaskModel.cpp)
+        Source/ai/NeuralMaskModel.cpp
+        Source/ai/NoiseMaskModel.cpp)
     target_include_directories(defb_state_tests PRIVATE Source Source/dsp Source/ai tests)
     set_target_properties(defb_state_tests PROPERTIES CXX_STANDARD 20)
     target_compile_definitions(defb_state_tests PRIVATE

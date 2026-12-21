@@ -13,6 +13,7 @@
 #include "../ai/SpscQueue.h"
 #include "Biquad.h"
 #include "Fft.h"
+#include "NoiseSuppressor.h"
 
 namespace defb
 {
@@ -42,6 +43,11 @@ struct Parameters
     bool  aiAssist      = true;   // use the ResonanceAI band mask as extra evidence
     bool  autoQ         = true;   // derive the notch Q from the measured peak width
     Mode  mode          = Mode::Hunt;
+    // Network B / hybrid noise suppression. 0 dB = bypass (no added latency).
+    // When enabled the stage adds one STFT frame (2048 samples) of latency;
+    // see Engine::getNoiseLatencySamples().
+    float     noiseReductionDb = 0.0f;
+    NoiseMode noiseMode        = NoiseMode::speech;
 };
 
 struct NotchInfo
@@ -268,6 +274,15 @@ public:
 
     int getAiFrameDecimation() const noexcept { return aiDecimation_; }
     int getAiFftSize() const noexcept { return aiFftSize_; }
+
+    // ---- Network B (noise suppression) -------------------------------------
+    // The AI worker posts the presence mask here; masks older than 500 ms are
+    // ignored and the classical detector takes over. Audio-thread safe.
+    void postAiNoiseMask (const ai::NoiseMask& mask) noexcept { noise_.postAiMask (mask); }
+    int  getNoiseLatencySamples() const noexcept { return noise_.getLatencySamples(); }
+    float getNoiseLatencyMs() const noexcept { return noise_.getLatencyMs(); }
+    float getNoiseReductionDb() const noexcept { return noise_.getLastReductionDb(); }
+    bool  isNoiseUsingAiMask() const noexcept { return noise_.isUsingAiMask(); }
     static float displayBinToFreq (int bin, double sampleRate) noexcept
     {
         return (float) ((double) bin * sampleRate / (double) kFftSize);
@@ -409,6 +424,8 @@ private:
     double sampleRate_ = 48000.0;
     int    maxBlock_   = 512;
     Parameters params_;
+
+    NoiseSuppressor noise_;
 
     Fft fft_ { kOrder };
     Fft fftFine_ { kFineOrder };

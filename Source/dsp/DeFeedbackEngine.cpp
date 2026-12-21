@@ -126,6 +126,10 @@ void Engine::prepare (double sampleRate, int maxBlockSize)
     for (int k = 0; k < kNumBins; ++k)
         binBand_[(size_t) k] = getBandForFrequency ((float) ((double) k * binHz));
 
+    // Network B stage: own STFT, fixed latency when enabled.
+    noise_.prepare (sampleRate_);
+    noise_.setParameters ({ params_.noiseReductionDb, params_.noiseMode });
+
     reset();
 }
 
@@ -194,6 +198,7 @@ void Engine::reset()
     aiConfidence_ = 0.0f;
     aiModel_      = ai::kModelNone;
 
+    noise_.reset();
     clearHistoryNow();
     publishPatch();
     publishSnapshot();
@@ -215,6 +220,9 @@ void Engine::setParameters (const Parameters& p)
 
     if (params_.lowFreq > params_.highFreq * 0.5f)
         params_.lowFreq = params_.highFreq * 0.5f;
+
+    params_.noiseReductionDb = std::clamp (params_.noiseReductionDb, 0.0f, 24.0f);
+    noise_.setParameters ({ params_.noiseReductionDb, params_.noiseMode });
 
     if (modeChanged)
     {
@@ -642,6 +650,13 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
             }
         }
     }
+
+    // ---- 3b. Network B: hybrid noise suppression (optional, off by default) ---
+    // Runs after the notch filters. Analyze and Manual never change the audio;
+    // Off has already returned above. Latency while enabled: one STFT frame.
+    if (params_.noiseReductionDb > 0.05f
+        && (params_.mode == Mode::Hunt || params_.mode == Mode::Dynamic))
+        noise_.process (left, right, numSamples);
 
     if (clearing_)
     {

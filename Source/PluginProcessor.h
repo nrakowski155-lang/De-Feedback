@@ -93,6 +93,8 @@ private:
     std::atomic<float>* guardParam       = nullptr;
     std::atomic<float>* aiAssistParam    = nullptr;
     std::atomic<float>* autoQParam       = nullptr;
+    std::atomic<float>* noiseReductionParam = nullptr;
+    std::atomic<float>* noiseModeParam   = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DeFeedbackAudioProcessor)
 };

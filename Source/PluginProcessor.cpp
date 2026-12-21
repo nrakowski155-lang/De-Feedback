@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "StateCodec.h"
+#include "ai/NoiseMaskModel.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -19,6 +20,7 @@ public:
     {
         patch.assign ((size_t) defb::ai::kPatchSize, 0.0f);
         mask.assign ((size_t) defb::ai::kNumBands, 0.0f);
+        noisePresence.assign ((size_t) defb::ai::kNumBands, 0.0f);
     }
 
     void run() override
@@ -58,6 +60,26 @@ public:
 
                         engine.postAiMask (message);
                     }
+
+                    // Network B runs on the same patch when noise reduction is
+                    // enabled. Its own failure cannot affect the feedback mask.
+                    if (processor.noiseReductionParam != nullptr
+                        && processor.noiseReductionParam->load() > 0.05f)
+                    {
+                        float noiseClip = 0.5f;
+
+                        if (defb::ai::inferNoiseNet (patch.data(), noisePresence.data(), noiseClip))
+                        {
+                            defb::ai::NoiseMask nm {};
+
+                            for (int b = 0; b < defb::ai::kNumBands; ++b)
+                                nm.presence[b] = noisePresence[(size_t) b];
+
+                            nm.noiseClipProbability = noiseClip;
+                            nm.timestampMs          = defb::ai::nowMs();
+                            engine.postAiNoiseMask (nm);
+                        }
+                    }
                 }
             }
 
@@ -69,6 +91,7 @@ private:
     DeFeedbackAudioProcessor& processor;
     std::vector<float> patch;
     std::vector<float> mask;
+    std::vector<float> noisePresence;
 };
 
 //==============================================================================
@@ -171,6 +194,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout DeFeedbackAudioProcessor::cr
     params.push_back (makeBoolChoice ("aiAssist", "AI Assist", true));
     params.push_back (makeBoolChoice ("autoQ", "Auto Q", true));
 
+    // Network B (hybrid noise suppression). 0 dB = bypass, 0 samples latency.
+    params.push_back (std::make_unique<AudioParameterFloat> (
+        ParameterID { "noiseReduction", 1 }, "Noise Reduction",
+        NormalisableRange<float> (0.0f, 24.0f, 0.5f), 0.0f,
+        AudioParameterFloatAttributes().withLabel ("dB")));
+
+    params.push_back (std::make_unique<AudioParameterChoice> (
+        ParameterID { "noiseMode", 1 }, "Noise Mode",
+        StringArray { "Speech", "Vocals", "Music" }, 0));
+
     return { params.begin(), params.end() };
 }
 
@@ -241,6 +274,8 @@ DeFeedbackAudioProcessor::DeFeedbackAudioProcessor()
     guardParam       = apvts.getRawParameterValue ("musicGuard");
     aiAssistParam    = apvts.getRawParameterValue ("aiAssist");
     autoQParam       = apvts.getRawParameterValue ("autoQ");
+    noiseReductionParam = apvts.getRawParameterValue ("noiseReduction");
+    noiseModeParam   = apvts.getRawParameterValue ("noiseMode");
 
     // ---- ResonanceAI model selection -------------------------------------
     const auto units = computeUnitsFromEnvironment();
@@ -306,6 +341,12 @@ void DeFeedbackAudioProcessor::prepareToPlay (double sampleRate, int samplesPerB
 {
     engine.prepare (sampleRate, samplesPerBlock);
     aiInferenceMs.store (0.0f);
+
+    // Report the exact added latency of Network B to the host. 0 samples when
+    // the stage is bypassed, one STFT frame (2047 samples) when it is active.
+    setLatencySamples (noiseReductionParam != nullptr && noiseReductionParam->load() > 0.05f
+                           ? defb::NoiseSuppressor::kLatencySamples
+                           : 0);
 }
 
 bool DeFeedbackAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -347,6 +388,8 @@ void DeFeedbackAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     p.musicGuard    = guardParam->load() > 0.5f;
     p.aiAssist      = aiAssistParam->load() > 0.5f;
     p.autoQ         = autoQParam->load() > 0.5f;
+    p.noiseReductionDb = noiseReductionParam->load();
+    p.noiseMode        = static_cast<defb::NoiseMode> ((int) std::lround (noiseModeParam->load()));
 
     engine.setParameters (p);
 

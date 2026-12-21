@@ -10,6 +10,22 @@
   konstant; Hochraten-Ablation F1 1,00/FPR 0,00, 15,8×/7,6× Echtzeit.
 
 ### Hinzugefügt
+* **Netz B – NoiseNet-S und hybrider NoiseSuppressor (2026-12-21):** Ein
+  trainiertes, eingebettetes Netz (104 609 Parameter, C++ = PyTorch 2,38e-7)
+  erkennt je Band, ob eine gewollte Quelle vorhanden ist; die neue DSP-Stufe
+  (`Source/dsp/NoiseSuppressor`) senkt nur Bänder ohne Quelle mit geglätteten
+  Band-Gains ab, inklusive klassischem Fallback ohne KI-Maske. Modi
+  Speech/Vocals/Music, 0 dB Bypass (0 Samples Latenz), aktiv 2047 Samples
+  Latenz. Plugin-Parameter `noiseReduction`/`noiseMode`, Worker-Aufruf und
+  Latenzmeldung ergänzt; 22 neue Checks in `tests/noise_test.cpp`.
+* **Closed-Loop-Simulator** (`training/simulator.py`): rekursive
+  Rückkopplungsschleife über Raumimpulsantworten, 6 Raumtypen, Mikrofonbewegung,
+  8 Störgeräusche, Sprache/Gesang/Musik.
+* **Trainingswerkzeuge** `training/train_noise.py` (mit `--resume`) und
+  `training/optimize_noise.py` (Pruning-/INT8-Studie).
+* **Projektdokumente:** `AI_ARCHITECTURE.md`, `TRAINING_GUIDE.md`,
+  `DATASET_LICENSES.md`, `BENCHMARKS.md`, `DEVELOPMENT_PROGRESS.md`,
+  `MODEL_REGISTRY.md`, `LIVE_TEST_PLAN.md`.
 * **Host-State-Roundtrip-Test** (`tests/state_test.cpp`, CMake-Ziel
   `defb_state_tests`): Parameter, Preset-Index und gespeicherte feste Filter
   werden gespeichert, verändert und wieder geladen; fremde oder unlesbare
