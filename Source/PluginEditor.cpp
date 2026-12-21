@@ -1125,6 +1125,8 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
                                                                            : juce::String (v / 1000.0, 1) + "s"; });
     addKnob ("release",     "RELEASE",     [] (double v) { return v < 999.0 ? juce::String ((int) std::lround (v))
                                                                            : juce::String (v / 1000.0, 1) + "s"; });
+    addKnob ("noiseReduction", "NOISE",     [] (double v) { return v < 0.05 ? juce::String ("OFF")
+                                                                           : juce::String (v, 1) + " dB"; });
     addKnob ("lowFreq",     "LOW",         [] (double v) { return juce::String ((int) std::lround (v)); });
     addKnob ("highFreq",    "HIGH",        [] (double v) { return v >= 1000.0 ? juce::String (v / 1000.0, 1) + "k"
                                                                              : juce::String ((int) std::lround (v)); });
@@ -1173,6 +1175,12 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
     addAndMakeVisible (autoQButton);
     autoQAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (
         processor.getApvts(), "autoQ", autoQButton);
+
+    noiseModeBox.addItemList ({ "SPEECH", "VOCALS", "MUSIC" }, 1);
+    noiseModeBox.setTooltip ("Noise stage voicing: Speech = full cleanup, Vocals = keeps breath, Music = most conservative.");
+    addAndMakeVisible (noiseModeBox);
+    noiseModeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+        processor.getApvts(), "noiseMode", noiseModeBox);
 
     lockButton.setClickingTogglesState (true);
     lockButton.setTooltip ("Freeze the current filters with the session. New feedback is still suppressed dynamically.");
@@ -1294,9 +1302,9 @@ void DeFeedbackAudioProcessorEditor::resized()
     // main knob row
     const float top   = 362.0f * u;
     const float size  = 76.0f * u;
-    const float cell  = (w - 48.0f * u) / 6.0f;
+    const float cell  = (w - 48.0f * u) / 7.0f;
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 7; ++i)
     {
         const float cx = 24.0f * u + cell * ((float) i + 0.5f);
         knobs[(size_t) i]->slider.setBounds (
@@ -1305,13 +1313,22 @@ void DeFeedbackAudioProcessorEditor::resized()
             juce::Rectangle<float> (cx - cell * 0.5f, top + size + 2.0f * u, cell, 14.0f * u).toNearestInt());
     }
 
+    // noise voicing selector, centred under the NOISE knob (index 6)
+    {
+        const float cx = 24.0f * u + cell * 6.5f;
+        const float bw = juce::jmin (cell * 0.86f, 128.0f * u);
+        noiseModeBox.setBounds (juce::Rectangle<float> (cx - bw * 0.5f,
+                                                        top + size + 18.0f * u,
+                                                        bw, 24.0f * u).toNearestInt());
+    }
+
     // small range knobs
     const float bottomTop = h - 88.0f * u;
     const float small = 50.0f * u;
 
-    for (int i = 6; i < 8; ++i)
+    for (int i = 7; i < 9; ++i)
     {
-        const float cx = 24.0f * u + small * 0.5f + (float) (i - 6) * (small + 26.0f * u);
+        const float cx = 24.0f * u + small * 0.5f + (float) (i - 7) * (small + 26.0f * u);
         knobs[(size_t) i]->slider.setBounds (
             juce::Rectangle<float> (cx - small * 0.5f, bottomTop, small, small).toNearestInt());
         knobs[(size_t) i]->label.setBounds (
@@ -1479,6 +1496,21 @@ void DeFeedbackAudioProcessorEditor::updateStatus()
     else
     {
         text << "  ·  AI OFF";
+    }
+
+    // Noise stage (Network B): show the live attenuation while it works.
+    const float noiseDb = processor.getApvts().getRawParameterValue ("noiseReduction")->load();
+
+    if (noiseDb > 0.05f && (mode == 1 || mode == 2))
+    {
+        const float applied = processor.getEngine().getNoiseReductionDb();
+        const bool aiNoise  = processor.getEngine().isNoiseUsingAiMask();
+
+        if (applied > 0.05f)
+            text << "  ·  NOISE -" << juce::String (applied, 1) << " dB"
+                 << (aiNoise ? " (NN)" : " (DSP)");
+        else
+            text << "  ·  NOISE " << juce::String (noiseDb, 1) << " dB";
     }
 
     statusLabel.setText (text, juce::dontSendNotification);

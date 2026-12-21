@@ -130,6 +130,8 @@ private:
     juce::TextButton lockButton { "LOCK" };
     juce::TextButton clearButton { "CLEAR" };
     juce::TextButton managerButton { "MANAGER" };
+    juce::ComboBox noiseModeBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> noiseModeAttachment;
     juce::Label statusLabel;
     std::unique_ptr<ManagerPanel> manager;
     juce::TooltipWindow tooltipWindow { this, 700 };
