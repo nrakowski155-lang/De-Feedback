@@ -35,11 +35,14 @@ struct NoiseParameters
 // performs the attenuation with a causal STFT overlap-add:
 //
 //   * 2048-point periodic Hann analysis + synthesis, hop 256 (5.33 ms @ 48 kHz)
-//   * gain is smoothed over time per bin (fast down, slow up -> no pumping)
-//   * gain floor is the configured reduction; the stage never amplifies
+//   * target gain per band: -reductionDb * modeScale * lowBandTilt * (1 - presence) * gate
+//     (lowBandTilt: 20 % below 1.5 kHz to protect voice fundamentals)
+//   * frequency smoothing over 3 bands; attenuation engages in the current frame,
+//     recovery moves half the remaining distance per hop
+//   * the stage never amplifies
 //   * without a fresh neural mask a classical minimum-statistics detector
 //     keeps the stage working (DSP fallback)
-//   * modes limit the attenuation for vocals and music
+//   * modes limit the attenuation for vocals (80 %) and music (50 %)
 //
 // Latency: one STFT frame (kFftSize - 1 = 2047 samples) when enabled, 0 when
 // disabled or when reductionDb is 0. The latency is exact and reported by

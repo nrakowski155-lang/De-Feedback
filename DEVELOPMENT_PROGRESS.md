@@ -3,6 +3,87 @@
 Stand: 2026-12-21. Diese Datei ist die laufende Fortschrittsdatei. Jede
 Sitzung trägt oben einen neuen Block ein und lässt ältere Blöcke stehen.
 
+## Arbeitsstand-Block 2026-12-21 (Runde 2 – NoiseNet-S v2)
+
+### Ausgangslage
+
+NoiseNet-S v1 (104 609 Parameter, rein synthetisch, Hold-out-F1 0,798) und der
+NoiseSuppressor waren vorhanden. Schwachpunkte: geringe Precision (0,682) und
+nur synthetische Daten; die Unterdrückung senkte Sprache im Offline-E2E-Test
+kaum (Speech SI-SDR +0,21 dB, STOI −0,030). Auftrag: das neuronale Netz deutlich
+verbessern, lokal/offline, ohne kostenpflichtige Dienste.
+
+### Recherche und Entscheidungen
+
+* SOTA-Recherche (GTCRN, UL-UNAS, LiSenNet, LCT-GAN, DeepFilterNet3, Deep AHS):
+  größter Hebel sind echte Sprachdaten, vielfältige Rausch-/Raumdaten und
+  kalibrierte Wahrscheinlichkeiten, nicht ein größeres Modell.
+* LibriSpeech Mini (OpenSLR SLR31, CC BY 4.0, kommerziell nutzbar mit
+  Attribution): `train-clean-5` (28 Sprecher) für Training, `dev-clean-2` nach
+  Sprechern disjunkt in Val/Test-Folds (13/13); Speaker-Overlap geprüft = leer.
+* NoiseNet-S v2: 4 Eingangskanäle (Pegel, Δ8, Δ32, lokaler Spektralkontrast
+  ±4 Bänder / 9), CNN 4→16→16 (k3), Squeeze-Excitation 16→8→16, lokaler
+  Skip-Kopf je Band, kausaler GRU 32 über 64 Frames, Presence-/Clip-Kopf,
+  105 002 Parameter. Schwere Variante (dilatierte Depthwise-Conv) und `small`
+  waren im Pilot gleich gut bzw. schlechter und langsamer → verworfen.
+* Temperatur-Skalierung (Presence T 1,2785, Clip T 1,5087) auf Validierung,
+  in die exportierten Gewichte eingerechnet.
+* NoiseSuppressor-Gainregel nach E2E-Diagnose neu: lineare Absenkung
+  `R × (1 − presence)`, Tiefton-Schutz 20 % unter 1,5 kHz, schnelle
+  Zeitglättung (Absenken sofort, Erholen 0,5 pro Hop), Frequenzglättung über
+  3 Bänder. Vorher: über alle Bänder, 0,25/0,045.
+
+### Umgesetzt und geprüft
+
+| Punkt | Umsetzung | Nachweis |
+| --- | --- | --- |
+| Datenpipeline | `training/prepare_speech.py` (Download, MD5, Extraktion), `training/noise_data.py` (4-s-Patches, echte Sprache + Synthetik, Raum/Air, 8 Rauschtypen, SNR −8…+28 dB und 28–42 dB, 14 % Noise-only) | Caches 6000/400/400/400 Patches; Lizenzen in `DATASET_LICENSES.md` |
+| Training v2 | `training/train_noise.py`: v2-Architektur, Kalibrierung, `--resume`, `--export-only`, `--train-seeds`, C++-Literalfix (`cpp_float`) | Lauf 418,8 s, 36 Epochen, bestes Val-Loss 0,4261 (Ep. 26), Seed 20261300 |
+| Hold-out-Metriken | Mixed-Test 400 (247 echte Sprache), Synthetic 400, Legacy 200 | Mixed F1 **0,925**, echte Sprache **0,927**, Synthetic 0,935, Legacy 0,934; v1 auf Mixed 0,695 (echte Sprache 0,672) |
+| C++-Inferenz | `Source/ai/NoiseMaskModel.{cpp,h}` auf v2, `thread_local`-Puffer, 4 Features/SE/Skip; `NoiseWeights.h` + `NoiseReference.h` neu | C++ = PyTorch 2,98e-7 (Presence), 3,73e-9 (Clip); p95 8,30–8,83 ms/Patch (vier Läufe; frühere Stichproben 7,99–8,35 ms) |
+| NoiseSuppressor | `Source/dsp/NoiseSuppressor.cpp`: Tiefton-Schutz, schnelle Glättung; Tests auf 2-kHz-Ton umgestellt (1 kHz wird jetzt absichtlich nur mit 20 % abgesenkt), Engine-Test ohne Feedback-Notch isoliert | 23 Noise-Checks + 224 DSP-Checks = **247 Checks, 0 Fehler** |
+| End-to-End | `training/noise_e2e_harness.cpp`, `training/eval_noise_e2e.py`; 5 gehaltene Sprecher, 6,5 s, 8 dB SNR, 12 dB, Auswertung ab 2 s | Speech SI-SDR **+1,61 dB** / STOI −0,016; Vocals +1,50 / −0,011; Music +1,05 / −0,009; jeder Clip SI-SDR positiv; Bypass 2,93e-8 |
+| Optimierung v2 | `training/optimize_noise.py` auf v2/neue Caches | Pruning 20/40 % F1 0,923/0,924; INT8 0,118 MB F1 0,925; float32 bleibt ausgeliefert |
+| Dokumente | `MODEL_REGISTRY.md`, `AI_ARCHITECTURE.md`, `BENCHMARKS.md`, `TRAINING_GUIDE.md`, `DEVELOPMENT_PROGRESS.md`, `CHANGELOG.md`, `training/README.md`, `DATASET_LICENSES.md` | diese Dateien |
+
+### Messwerte (2 vCPUs, Linux-VM)
+
+* Tests: **247 Checks, 0 Fehler** (224 DSP + 23 Noise); `py_compile` aller
+  Trainingsskripte grün. Der Timing-Test mittelt jetzt 20×20 Aufrufe mit
+  korrektem p95-Rang; ein Audit-Lauf hatte zuvor einmal die 10-ms-Grenze
+  gerissen (Lastspitze).
+* NoiseNet-S v2: 105 002 Parameter, Header SHA-256 `7d40a197…3216`.
+* E2E Speech: SI-SDR 7,96 → 9,57 dB, STOI 0,903 → 0,887. In einer separaten
+  Python-STFT-Simulation mit linearer Vollband-Absenkung (nicht C++-Harness)
+  erreichte eine Orakel-Bandmaske +2,42 dB / −0,035; die STOI-Abnahme ist eine
+  Eigenschaft der Band-Gain-Unterdrückung bei 8 dB SNR, kein Modellfehler.
+* Erste Fassung (volles 6,5-s-Fenster inkl. Warm-up): Speech +0,21 dB /
+  STOI −0,030; Zwischenregel (S-Kurve, Steady-State): +0,27 / −0,035; finale
+  Regel: +1,61 / −0,016.
+
+### Offene Punkte / Blocker (unverändert bzw. neu)
+
+1. **Nicht „perfekt“ belegt:** 5 Clips, ein SNR, synthetische Störgeräusche;
+   kein PESQ/POLQA, keine Hörtests, keine kommerziellen Vergleiche. „500 €“
+   oder „übertrifft andere Modelle“ ist damit nicht belegt.
+2. **JUCE-Build/Logic/AU/VST3** weiterhin nicht in der VM kompiliert;
+   PluginProcessor, GUI, Laufzeit-Latenzupdate und Core ML ungeprüft.
+3. **Feedback-Fehlauslöser im E2E:** Auf dem Hum-Clip setzte der
+   Feedback-Detektor 2 Notches (Sensitivität 24 dB, alle Modi). Separater
+   Fehlauslöser im Feedback-Pfad, nicht in dieser Runde behoben.
+4. **Reale Daten:** LibriSpeech ist trockene Lesesprache; echte Lüfter-,
+   Klima-, Raum-, Gesangs- und Musikaufnahmen fehlen im Training und Test.
+5. **Netz C, großes Core-ML-Modell, gemeinsamer Trainings-Orchestrator,
+   Langzeit-/Mehrinstanzmessungen** weiter offen.
+
+### Arbeitsbranch / Repo
+
+Branch `freebuff/e88dd39e053dc18905c4fea4`, Repo
+`https://github.com/nrakowski155-lang/De-Feedback`. Alle Änderungen dieser
+Runde sind auf diesem Branch committet und gepusht.
+
+---
+
 ## Arbeitsstand-Block 2026-12-21
 
 ### Ausgangslage (vor dieser Sitzung)

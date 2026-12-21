@@ -32,6 +32,16 @@ Details in [docs/NEURAL_MODEL.md](docs/NEURAL_MODEL.md),
 Feedback-Suppressoren und die offene Checkliste stehen in
 [docs/professional-review.md](docs/professional-review.md).
 
+Die optionale Rauschunterdrückung (**Netz B, NoiseNet-S v2**, 105 002
+Parameter) ist standardmäßig aus (`noiseReduction = 0`, 0 Samples Latenz). Mit
+`noiseReduction > 0` (0–24 dB) und `noiseMode = Speech/Vocals/Music` senkt die
+Hybrid-Stufe NoiseSuppressor Bänder ohne gewollte Quelle ab; sie läuft offline
+in C++, kostet dann 2047 Samples Latenz (42,65 ms @ 48 kHz) und ist auf
+LibriSpeech (CC BY 4.0) plus synthetischen Daten trainiert. Hold-out:
+Band-F1 0,925 (echte Sprache 0,927); End-to-End auf 5 gehaltenen Sprechern bei
+8 dB SNR: SI-SDR +1,61 dB, STOI −0,016 im Speech-Modus. Details und Grenzen:
+[BENCHMARKS.md](BENCHMARKS.md), [AI_ARCHITECTURE.md](AI_ARCHITECTURE.md).
+
 ---
 
 ## Download & automatische Installation
@@ -303,7 +313,7 @@ Fehlschlag bricht den Lauf ab. Stufe 9 prüft, dass `processBlock` nicht
 allokiert; Stufe 10 hat in beta3 keinen weiteren Test und läuft trotzdem mit. Im Lauf **#29** (Commit `5155339`) waren Universal-Build,
 121 DSP-Checks, pluginval, Installer-Tests und das Rolling-Release grün; alle
 fünf Release-Assets stimmen mit `SHA256SUMS` überein. Der aktuelle lokale Stand
-hat **224 Checks**. Die CI prüft Universal-Build, pluginval Stufen 5–10, auval,
+hat **247 Checks** (224 DSP/AI + 23 Noise; dazu 58 State-Checks). Die CI prüft Universal-Build, pluginval Stufen 5–10, auval,
 Installer und Rolling-Release; den jeweils letzten Stand zeigt der Actions-Tab.
 
 Die Bundles werden ad-hoc signiert (`codesign -s -`), aber **nicht notarisiert**.
@@ -427,8 +437,10 @@ g++ -O2 -std=c++20 -I Source/dsp demo/render_demo.cpp \
    die Liste als CSV zu sichern; die Feedback History lässt sich dort als CSV
    oder JSON exportieren.
 
-Das Plugin hat **0 Latenz** (kein Lookahead), ist also auch im Monitoring
-einsetzbar.
+Der Feedback-Pfad hat **0 Latenz** (kein Lookahead), ist also auch im
+Monitoring einsetzbar. Nur wenn die optionale Rauschunterdrückung
+(`noiseReduction > 0`) aktiv ist, kommen 2047 Samples (42,65 ms @ 48 kHz)
+STFT-Latenz hinzu; bei `noiseReduction = 0` bleibt es bei 0 Samples.
 
 ### Parameter
 
@@ -445,6 +457,8 @@ einsetzbar.
 | Music Guard | an/aus | an | Harmonischen-/Wachstums-/Pegelprüfung |
 | AI Assist | an/aus | an | ResonanceAI-Bandmaske als zusätzliche Evidenz |
 | Auto Q | an/aus | an | Q aus der gemessenen Peak-Breite (4096-FFT), begrenzt durch Width |
+| Noise Reduction | 0–24 dB | 0 dB | Optionales Noise-Modul (Netz B); 0 = Bypass mit 0 Samples Latenz, > 0 = 2047 Samples Latenz |
+| Noise Mode | Speech / Vocals / Music | Speech | Schutzgrad des Noise-Moduls (100 / 80 / 50 % der Absenkung; Music schützt zusätzlich Bänder mit presence > 0,25) |
 
 **Fixe Filter:** Der LOCK-Schalter friert alle aktuell aktiven Filter ein. Ein
 fixer Filter wird nicht nachgestimmt, nicht vertieft, nicht freigegeben und
@@ -626,9 +640,12 @@ g++ -O1 -std=c++20 -I "$JUCE/modules" -I Source \
 /tmp/defb_state_codec
 ```
 
-Aktueller Stand: **224 DSP-Checks und 58 State-Checks, 0 Fehler**. Davon laufen
-28 State-Checks lokal als Codec-Teil; die 30 AudioProcessor-Checks baut und
-fährt die CI. Sie prüfen zusätzlich, dass `processBlock` nicht allokiert.
+Aktueller Stand: **247 DSP-/AI-/Noise-Checks (224 + 23) und 58 State-Checks,
+0 Fehler**. Davon laufen 28 State-Checks lokal als Codec-Teil; die 30
+AudioProcessor-Checks baut und fährt die CI. Sie prüfen zusätzlich, dass
+`processBlock` nicht allokiert. Die Noise-Checks decken C++-Paritität
+(2,98e-7), Inferenzbudget (p95 rund 8,3 ms/Patch), 2047 Samples Latenz,
+Musikschutz, Bypass, klassischen Fallback und Allokationsfreiheit ab.
 
 ---
 
@@ -688,10 +705,13 @@ endlos auf- und zuzumachen.
   Projekts (Linux-Container) wurde der DSP-Kern vollständig kompiliert und
   getestet; ein AU-Bundle wurde dort nicht gelinkt, dafür ist Xcode nötig. Die
   Core-ML-Bridge ist macOS-only und wurde hier nur reviewt, nicht kompiliert.
-* Das eingebettete Modell wurde ausschließlich auf synthetischen Daten
-  trainiert. Auf echten Stimmen, Chören und Räumen ist die Trefferquote
-  **nicht** gemessen; dafür fehlen lizenzierte Aufnahmen. Bis dahin bleibt der
-  DSP-Pfad die Sicherheitsebene, die KI nur zusätzliche Evidenz.
+* ResonanceNet-S (Feedback) ist rein synthetisch trainiert. NoiseNet-S v2
+  nutzt zusätzlich LibriSpeech (trockene Lesesprache, CC BY 4.0), aber keine
+  echten Raum-, Mikrofon-, Musik- oder Gesangsaufnahmen. Der Offline-E2E-Test
+  mit 5 gehaltenen Sprechern und synthetischen Störgeräuschen zeigt bei 8 dB
+  SNR SI-SDR +1,61 dB und STOI −0,016; Hörtests, PESQ/POLQA und ein Vergleich
+  mit kommerziellen Modellen fehlen. „Perfekt“, „übertrifft andere Modelle“
+  oder ein Preis von 500 € sind damit nicht belegt.
 * Die Inferenz des eingebetteten Netzes ist mit 8,30 ms/Patch auf 2 vCPUs
   gemessen (außerhalb des Audio-Callbacks). M3-p95, Speicher, CPU-Anteil,
   Dropouts und die Latenz in Logic sind **nicht** gemessen. Die GUI wurde nie

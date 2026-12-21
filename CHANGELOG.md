@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+### NoiseNet-S v2 – echtes Sprachmaterial und neu kalibriertes Netz (2026-12-21)
+
+* **Netz B auf v2 umgestellt:** NoiseNet-S nutzt jetzt 4 Eingangskanäle
+  (Pegel, Δ8, Δ32, lokaler Spektralkontrast ±4 Bänder / 9), CNN 4→16→16,
+  Squeeze-Excitation 16→8→16, lokalen Skip-Kopf je Band und einen kausalen
+  GRU 32; 105 002 Parameter, `Source/ai/NoiseWeights.h` (SHA-256
+  `7d40a197…3216`). Presence und Clip sind per Temperatur kalibriert.
+* **Echte Sprache im Training:** LibriSpeech Mini (OpenSLR SLR31, CC BY 4.0,
+  Attribution in `DATASET_LICENSES.md`) wird per `training/prepare_speech.py`
+  MD5-geprüft geladen; `training/noise_data.py` mischt `train-clean-5` mit
+  synthetischen Quellen, 8 Rauschtypen, SNR −8…+28 dB/28–42 dB, kurzem Raum
+  und „Air“. Val/Test aus `dev-clean-2` sind nach Sprechern getrennt.
+* **Hold-out (Mixed-Test 400, 247 mit echter Sprache):** Precision 0,892 /
+  Recall 0,961 / **F1 0,925** (echte Sprache 0,927), Brier 0,049, ECE 0,030;
+  Synthetic-Test 400 F1 0,935; Legacy-Synthetic 200 F1 0,934. Alte v1 auf
+  demselben Mixed-Test: F1 0,695 (echte Sprache 0,672).
+* **C++-Inferenz und Tests:** `NoiseMaskModel.cpp` auf v2 mit
+  `thread_local`-Puffern; C++ = PyTorch 2,98e-7 (Presence), 3,73e-9 (Clip);
+  p95 rund 8,3 ms/Patch auf 2 vCPUs (8,30–8,83 ms in vier Läufen).
+  `tests/NoiseReference.h` neu erzeugt, C++-Float-Literale ohne `0f`-Fehler.
+  Der Engine-Integrationstest ist ohne Feedback-Notch isoliert; zusammen
+  23 Noise-Checks und 224 DSP-Checks = 247 Checks grün.
+* **NoiseSuppressor neu abgestimmt:** lineare Absenkung `R × (1 − presence)`,
+  Tiefton-Schutz (20 % unter 1,5 kHz), Absenken sofort / Erholen 0,5 pro Hop,
+  Frequenzglättung über 3 Bänder. Die beiden betroffenen Tests nutzen jetzt
+  einen 2-kHz-Ton (1 kHz wird absichtlich nur mit 20 % abgesenkt).
+* **End-to-End-Prüfung:** `training/noise_e2e_harness.cpp` und
+  `training/eval_noise_e2e.py` (exakter C++-Pfad, 5 gehaltene Sprecher, 6,5 s,
+  8 dB SNR, 12 dB, ab 2 s nach KI-Warm-up). Speech: SI-SDR **+1,61 dB**,
+  STOI −0,016; Vocals +1,50 / −0,011; Music +1,05 / −0,009; jeder Clip
+  gewinnt SI-SDR. Die STOI-Abnahme ist eine Eigenschaft der Band-Gain-
+  Unterdrückung bei 8 dB SNR (separate Python-STFT-Simulation mit linearer
+  Vollband-Absenkung und Orakel-Bandmaske: +2,42 dB / −0,035; kein C++-Wert)
+  und braucht Hörtests; Details in `BENCHMARKS.md`.
+* **Optimierung:** `training/optimize_noise.py` auf v2 aktualisiert: Pruning
+  20/40 % F1 0,923/0,924, dynamisches INT8 0,118 MB F1 0,925; float32 bleibt
+  ausgeliefert.
+* **Dokumente:** `MODEL_REGISTRY.md`, `AI_ARCHITECTURE.md`, `BENCHMARKS.md`,
+  `TRAINING_GUIDE.md`, `DEVELOPMENT_PROGRESS.md`, `CHANGELOG.md`,
+  `training/README.md` und `DATASET_LICENSES.md` auf v2 und den ehrlichen
+  E2E-Stand gebracht.
+* **Offen:** Der E2E-Lauf zeigt auf dem Hum-Clip 2 Feedback-Notches trotz
+  Sensitivität 24 dB (separater Fehlauslöser im Feedback-Pfad). JUCE-Build,
+  Logic/AU/VST3, GUI, echte Raum-/Mikrofonaufnahmen, Hörtests und ein
+  Vergleich gegen kommerzielle Modelle stehen weiter aus.
+
 ### Behoben
 * **Sample-Rate-Lücke von ResonanceNet-S:** Bei 96/192 kHz schrumpfte das
   64-Frame-Fenster auf ein Drittel bzw. ein Viertel der Trainingszeit. Die

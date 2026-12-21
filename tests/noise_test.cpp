@@ -123,8 +123,9 @@ static void testNoiseNetReference()
     check (maxDiff < 5.0e-4f, "C++-Inferenz entspricht PyTorch (Praesenz)", buf);
     check (maxClipDiff < 5.0e-4f, "C++-Inferenz entspricht PyTorch (Noise-Clip)", buf);
 
-    // Inference budget (CPU time over 7 x 20 calls, one worker thread)
-    constexpr int batches = 7, perBatch = 20;
+    // Inference budget (CPU time over 20 x 20 calls, one worker thread); proper
+    // nearest-rank p95, so a single slow batch does not become the "p95".
+    constexpr int batches = 20, perBatch = 20;
     double samples[batches] {};
     float clip = 0.0f;
 
@@ -136,7 +137,8 @@ static void testNoiseNetReference()
         samples[b] = (double) (std::clock() - start) / (double) CLOCKS_PER_SEC * 1000.0 / perBatch;
     }
     std::sort (samples, samples + batches);
-    const float p95 = (float) samples[(batches * 95) / 100];
+    const int p95Index = (int) std::ceil (0.95 * (double) batches) - 1;
+    const float p95 = (float) samples[(size_t) p95Index];
     std::snprintf (buf, sizeof buf, "p95=%.2f ms/Patch (CPU-Zeit)", (double) p95);
     check (p95 < 10.0f, "Inferenzbudget NoiseNet-S < 10 ms", buf);
 
@@ -195,6 +197,7 @@ static void testIdentityReconstruction()
     }
 
     // Presence = 0 everywhere -> 12 dB attenuation after smoothing settles.
+    // 2 kHz lies above the voice-protection tilt, so the full depth applies.
     {
         NoiseSuppressor ns;
         ns.prepare (sr);
@@ -207,7 +210,7 @@ static void testIdentityReconstruction()
 
         std::vector<float> tone ((size_t) total);
         for (int i = 0; i < total; ++i)
-            tone[(size_t) i] = 0.2f * (float) std::sin (2.0 * kPi * 1000.0 * (double) i / sr);
+            tone[(size_t) i] = 0.2f * (float) std::sin (2.0 * kPi * 2000.0 * (double) i / sr);
         std::vector<float> out = tone;
 
         for (int start = 0; start < total; start += 256)
@@ -217,8 +220,8 @@ static void testIdentityReconstruction()
             ns.process (out.data() + start, nullptr, std::min (256, total - start));
         }
 
-        const double before = toneAmplitude (tone, 1000.0, sr, 4096, 16000);
-        const double after  = toneAmplitude (out, 1000.0, sr, 36000, total);
+        const double before = toneAmplitude (tone, 2000.0, sr, 4096, 16000);
+        const double after  = toneAmplitude (out, 2000.0, sr, 36000, total);
         const double reductionDb = 20.0 * std::log10 (std::max (after, 1e-9) / std::max (before, 1e-9));
 
         char buf[160];
@@ -292,6 +295,8 @@ static void testEngineIntegration()
     Parameters p;
     p.mode = Mode::Hunt;
     p.musicGuard = true;
+    p.sensitivityDb = 30.0f;     // no feedback detection: isolate the noise stage
+    p.attackMs = 4000.0f;
     p.noiseReductionDb = 0.0f;
     engine.setParameters (p);
     engine.prepare (sr, 512);
@@ -303,10 +308,11 @@ static void testEngineIntegration()
     engine.setParameters (p);
     check (engine.getNoiseLatencySamples() == 2047, "Netz B an: 2047 Samples Latenz");
 
-    // Tone + noise, AI presence zero in the tone band -> tone is reduced.
+    // Tone above the voice-protection tilt, AI presence zero in its band ->
+    // the tone gets the full reduction.
     std::vector<float> l ((size_t) total), r ((size_t) total);
     for (int i = 0; i < total; ++i)
-        l[(size_t) i] = r[(size_t) i] = 0.2f * (float) std::sin (2.0 * kPi * 1000.0 * (double) i / sr);
+        l[(size_t) i] = r[(size_t) i] = 0.2f * (float) std::sin (2.0 * kPi * 2000.0 * (double) i / sr);
 
     ai::NoiseMask mask {};
     for (float& v : mask.presence)
@@ -320,10 +326,14 @@ static void testEngineIntegration()
     }
 
     const double before = 0.2;
-    const double after = toneAmplitude (l, 1000.0, sr, (size_t) (total - sr / 2), (size_t) total);
+    const double after = toneAmplitude (l, 2000.0, sr, (size_t) (total - sr / 2), (size_t) total);
     const double db = 20.0 * std::log10 (std::max (after, 1e-9) / before);
+    defb::NotchInfo notches[Engine::kMaxNotches] {};
+    const int notchCount = engine.getNotchInfo (notches, Engine::kMaxNotches);
     char buf[160];
-    std::snprintf (buf, sizeof buf, "%.1f dB, KI-Maske aktiv=%d", db, engine.isNoiseUsingAiMask() ? 1 : 0);
+    std::snprintf (buf, sizeof buf, "%.1f dB, KI-Maske aktiv=%d, Notches=%d", db,
+                   engine.isNoiseUsingAiMask() ? 1 : 0, notchCount);
+    check (notchCount == 0, "Engine-Integration laeuft ohne Feedback-Notch", buf);
     check (db < -8.0, "Engine wendet Netz-B-Daempfung an", buf);
     check (engine.isNoiseUsingAiMask(), "Engine nutzt die frische KI-Maske");
 

@@ -24,16 +24,23 @@ existiert, mit Vertrag, Herkunft, Prüfstatus und Ersetzungsregel.
 
 | Feld | Wert |
 | --- | --- |
-| ID / Version | `noise-net-s` / v1 |
-| Datei | `Source/ai/NoiseWeights.h` (inline constexpr float32) |
-| SHA-256 | `f2b94e0142b76177c71066131f88ff37bd1fe3d9a9c4ad77b242ec4fb25b7d36` |
-| Parameter | 104 609 |
-| Architektur | Causal CNN 2→16→16 über Bänder, GRU 32, Presence- und Noise-Clip-Kopf |
+| ID / Version | `noise-net-s` / **v2** |
+| Datei | `Source/ai/NoiseWeights.h` (inline constexpr float32, 1 612 003 Bytes) |
+| SHA-256 | `7d40a1971371cd26e11e82d0859af6c494ca0006c85d4cbb09cca4174e343216` |
+| Parameter | **105 002** |
+| Architektur | 4 Eingangskanäle (Pegel, Δ8, Δ32, lokaler Spektralkontrast ±4 Bänder / 9), CNN 4→16→16 (k3), Squeeze-Excitation 16→8→16, lokaler Skip-Kopf je Band, kausaler GRU 32 über 64 Frames, Presence- und Noise-Clip-Kopf |
 | Eingang / Ausgang | Patch 64×256 → Presence [64], Noise-Clip [1] |
-| Training | `training/train_noise.py`, Seed 20261220, 24 Epochen, synthetisch; Checkpoint `training/checkpoints/noise_net_s.pt` (gitignored), SHA-256 `b654bb2f…` |
-| Metriken | Hold-out 200 Patches: P 0,682 / R 0,962 / F1 0,798, Noise-Only-Recall 0,974 |
+| Training | `training/train_noise.py`, Seed 20261300, 6000 gemischte Patches (Seeds 20261301/20261311), 36 Epochen, Early Stop (bestes Val-Loss 0,4261 in Epoche 26); Checkpoint `training/checkpoints/noise_net_s.pt` (gitignored), SHA-256 `d03c32fd3117a6405decfda51ff48d3a45e3402021e3305eb17380a9f50c2b41` |
+| Temperatur | Presence T = 1,2785, Clip T = 1,5087 (auf Validierung), in die exportierten Gewichte eingerechnet |
+| Daten | LibriSpeech Mini `train-clean-5`/`dev-clean-2` (CC BY 4.0, sprechersauber getrennt) + synthetische Sprache/Gesang/Musik + 8 Rauschtypen, SNR −8 … +28 dB und 28–42 dB, Raum-/Air-Augmentierung |
+| Metriken Mixed-Test 400 (247 echte Sprache) | kalibriert: P 0,892 / R 0,961 / **F1 0,925**, Brier 0,049, ECE 0,030, Noise-Only-Recall 0,972, Noise-Only als Sprache 0,028; Slice echte Sprache F1 **0,927**, synthetisch F1 0,921 |
+| Metriken Synthetic-Test 400 | P 0,916 / R 0,955 / **F1 0,935**, Brier 0,037, Noise-Only-Recall 1,000 |
+| Metriken Legacy-Synthetic-Test 200 | P 0,915 / R 0,954 / **F1 0,934** |
+| Baseline v1 auf Mixed-Test | P 0,720 / R 0,672 / F1 0,695 (echte Sprache 0,672); auf Synthetic 0,770; auf Legacy 0,798 |
 | Integration | `Source/ai/NoiseMaskModel.cpp` → `Source/dsp/NoiseSuppressor.cpp` → `defb::Engine`; Worker-Thread; 2047 Samples Latenz wenn aktiviert |
-| Status | **aktiv (Opt-in)**, Standard `noiseReduction = 0` = Bypass; geprüft in `tests/noise_test.cpp` (22 Checks, C++ = PyTorch 2,38e-7) |
+| End-to-End (5 gehaltene Sprecher, 8 dB SNR, 12 dB, Steady-State) | Speech SI-SDR **+1,61 dB** / STOI −0,016; Vocals +1,50 dB / −0,011; Music +1,05 dB / −0,009; Details und Grenzen in `BENCHMARKS.md` |
+| Inferenz | p95 rund 8,3 ms/Patch CPU-Zeit (20×20 Aufrufe, 2 vCPUs: 8,30–8,83 ms in vier Läufen, frühere Stichproben 7,99–8,35 ms); allocation-free |
+| Status | **aktiv (Opt-in)**, Standard `noiseReduction = 0` = Bypass; geprüft in `tests/noise_test.cpp` (23 Checks, C++ = PyTorch 2,98e-7) |
 
 ## Nicht aktive / geplante Modelle
 
@@ -55,12 +62,19 @@ existiert, mit Vertrag, Herkunft, Prüfstatus und Ersetzungsregel.
 | Status | **nicht implementiert** (siehe `AI_ARCHITECTURE.md` §4) |
 | Bedingung | Nachweisbarer Vorteil gegenüber den vorhandenen DSP-/Band-Merkmalen auf realen Hold-out-Daten |
 
-### Komprimierte NoiseNet-S-Varianten
+### Komprimierte NoiseNet-S-v2-Varianten
 
 | Variante | Status | Grund |
 | --- | --- | --- |
-| 20 % / 40 % L1-Pruning | gemessen, nicht ausgeliefert | F1 0,813/0,814 auf kleinem synthetischem Hold-out; kein C++-Laufzeitvorteil ohne Formatwechsel |
-| dynamisches INT8 | gemessen, nicht ausgeliefert | 0,115 MB, F1 0,797; C++-Inferenz ist float32 |
+| 20 % / 40 % L1-Pruning | gemessen, nicht ausgeliefert | F1 0,923 / 0,924 auf Mixed-Test (Baseline 0,925); kein C++-Laufzeitvorteil ohne Formatwechsel |
+| dynamisches INT8 | gemessen, nicht ausgeliefert | 0,118 MB, F1 0,925; C++-Inferenz ist float32 |
+
+### Verworfene Varianten
+
+| Variante | Status | Grund |
+| --- | --- | --- |
+| NoiseNet-S v2 heavy (dilatierte Depthwise-Conv) | Pilot, verworfen | Mixed-F1 0,872 gegen 0,887 der leichten v2 im 12-Epochen-Pilot, langsamer |
+| NoiseNet-S small (2 Eingangskanäle, ohne SE/Skip) | Pilot, verworfen | Mixed-F1 0,861 gegen 0,887 im selben Pilot |
 
 ## Ersetzungsregel
 
@@ -81,6 +95,10 @@ erfüllt sind:
 
 ## Herkunft und Lizenzen
 
-Alle Gewichte stammen aus eigenen Trainingsläufen auf synthetischen,
-repo-internen Daten. Keine Drittgewichte, keine fremden Audiodateien.
-Siehe `DATASET_LICENSES.md` und `TRAINING_GUIDE.md`.
+* **ResonanceNet-S**: eigene Gewichte, ausschließlich auf synthetischen,
+  repo-internen Daten trainiert.
+* **NoiseNet-S v2**: eigene Gewichte, trainiert auf synthetischen, repo-internen
+  Daten **und** LibriSpeech Mini (OpenSLR SLR31, CC BY 4.0, kommerziell
+  nutzbar mit Attribution). Die verwendeten Archive, Prüfsummen, Split-Regeln
+  und die Attribution stehen in `DATASET_LICENSES.md`. Es gibt keine
+  Drittgewichte.

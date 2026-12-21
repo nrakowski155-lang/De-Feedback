@@ -27,6 +27,17 @@ namespace
         }
         return 1.0f;
     }
+
+    // Share of the configured reduction for a band below the voice-protection
+    // frequency. The calibrated presence still decides where the noise is; the
+    // tilt only stops the stage from removing speech fundamentals and first
+    // formants. In offline tests (Python STFT simulation and C++ E2E, see
+    // BENCHMARKS.md) full reduction across all bands cost more STOI, while
+    // 20 % below 1.5 kHz kept the SI-SDR gain and roughly halved the STOI loss.
+    inline float lowBandTilt (float centreHz) noexcept
+    {
+        return centreHz < 1500.0f ? 0.20f : 1.0f;
+    }
 }
 
 NoiseSuppressor::NoiseSuppressor()
@@ -247,7 +258,7 @@ void NoiseSuppressor::processFrame() noexcept
         const float presence = maskFresh_ ? std::clamp (latestMask_.presence[(size_t) b], 0.0f, 1.0f)
                                           : classical;
 
-        float reduction = params_.reductionDb * scale;
+        float reduction = params_.reductionDb * scale * lowBandTilt (bandFreq_[(size_t) b]);
 
         // Music mode is deliberately conservative: a band with any clear
         // wanted-source evidence is left untouched.
@@ -270,15 +281,17 @@ void NoiseSuppressor::processFrame() noexcept
         bandGainDb = smoothed;
     }
 
-    // Per-bin gain: band gain + temporal smoothing. Attenuation follows within
-    // ~15 ms; recovery takes ~120 ms, which prevents audible pumping.
+    // Per-bin gain: attenuation engages on the current frame; recovery moves
+    // half the remaining distance per hop (~15 ms time constant). Slower attack
+    // and release cut speech onsets after pauses (C++ E2E on held-out speech:
+    // SI-SDR +0.27 dB with 0.25/0.045 against +1.61 dB with 1.0/0.5).
     for (int k = 0; k < kNumBins; ++k)
     {
         const int b = binBand_[(size_t) k];
         const float target = bandGainDb[(size_t) b];
         float& current = binGainDb_[(size_t) k];
 
-        const float coeff = target < current ? 0.30f : 0.055f;
+        const float coeff = target < current ? 1.0f : 0.5f;
         current += coeff * (target - current);
 
         if (std::abs (target - current) < 0.02f)
