@@ -98,9 +98,10 @@ Schrift, 840×580 und 672×464):
   HIGH 14.0k, Label DENOISE.
 * Untere Reihe: MUSIC GUARD, AI, AUTO Q, SPEECH, VOCALS, MUSIC, LOCK, CLEAR –
   ohne Überlappung, auch bei Mindestgröße 672×464.
-* Statuszeile über dem Footer: „1 NOTCH · 440 Hz · NEURAL 43% · DENOISE 18 dB
-  SPEECH +42.6 ms“ (Dynamic) bzw. „LISTENING · DBL-CLICK ADDS A FILTER ·
-  NEURAL 0% · DENOISE 18 dB SPEECH STANDBY“ (Analyze).
+* Statuszeile über dem Footer: „1 NOTCH · 440 Hz · NEURAL 0% · DENOISE 18 dB
+  SPEECH +42.6 ms · -0.7 dB NN“ (Dynamic, Live-Absenkung mit NN/DSP-Kennung)
+  bzw. „LISTENING · DBL-CLICK ADDS A FILTER · NEURAL 0% · DENOISE 18 dB
+  SPEECH STANDBY“ (Analyze).
 * Untertitel „ADAPTIVE FEEDBACK SUPPRESSOR · RESONANCE AI · NOISE AI“ mit
   korrektem Mittelpunkt; zuvor zeigten Regler Rohwerte wie „24.0000038“ und
   der Untertitel „Â·“ (beides behoben).

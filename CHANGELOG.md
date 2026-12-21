@@ -39,8 +39,10 @@
 * **Netz B im Editor und in den Presets (2026-12-21):** 7. Hauptregler
   **DENOISE** (0–24 dB, „OFF“ bei 0), Tasten **SPEECH / VOCALS / MUSIC** in der
   unteren Reihe, Statuszeile über dem Footer mit dB, Modus und wirksamer
-  Latenz („DENOISE 18 dB SPEECH +42.6 ms“ bzw. „STANDBY“), Tooltips und
-  Untertitel „NOISE AI“. Acht der 18 Werkspresets aktivieren Netz B (Studio
+  Latenz („DENOISE 18 dB SPEECH +42.6 ms · -6.2 dB NN“ bzw. „STANDBY“),
+  Tooltips und Untertitel „NOISE AI“. Die Live-Absenkung mit NN/DSP-Kennzeichnung
+  integriert den parallelen Editor-Commit `ad05366` auf `main`. Acht der 18
+  Werkspresets aktivieren Netz B (Studio
   Dynamic 12/Vocals, Speech 12/Speech, Full Band 6/Music, Choir & Ensemble
   6/Music, Worship 6/Music, Conference 12/Speech, Podcast Studio 18/Speech,
   Singer-Songwriter 9/Vocals); die übrigen bleiben bei 0 dB/Speech.

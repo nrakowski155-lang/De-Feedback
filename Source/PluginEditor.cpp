@@ -1543,9 +1543,22 @@ void DeFeedbackAudioProcessorEditor::updateStatus()
         text << "  ·  DENOISE " << (int) std::lround (noiseReduction) << " dB " << noiseModeName;
 
         if (processor.getEngine().isNoiseStageActive())
+        {
             text << "  +" << juce::String (processor.getEngine().getNoiseLatencyMs(), 1) << " ms";
+
+            // Live readout: how much the stage attenuates right now and
+            // whether the neural mask (NN) or the classical fallback (DSP) is
+            // in charge (integrated from the parallel editor change on main).
+            const float applied = processor.getEngine().getNoiseReductionDb();
+
+            if (applied > 0.05f)
+                text << "  ·  -" << juce::String (applied, 1) << " dB "
+                     << (processor.getEngine().isNoiseUsingAiMask() ? "NN" : "DSP");
+        }
         else
+        {
             text << "  STANDBY";
+        }
     }
 
     statusLabel.setText (text, juce::dontSendNotification);

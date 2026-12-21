@@ -19,7 +19,8 @@ Low und High), Modus-Schalter (Off/Hunt/Dynamic/Analyze/Manual), den
 Noise-Modus (Speech/Vocals/Music), Music-Guard-, AI-, AUTO-Q- und
 LOCK-Schalter sowie CLEAR- und MANAGER-Knöpfe. Eine Statuszeile über dem
 Footer zeigt Notches, KI-Status und – bei aktiver Rauschunterdrückung –
-„DENOISE 18 dB SPEECH +42.6 ms“ (oder „STANDBY“ in Analyze/Manual/Off).
+„DENOISE 18 dB SPEECH +42.6 ms · -6.2 dB NN“ (Live-Absenkung und ob das Netz
+oder der klassische Fallback arbeitet) bzw. „STANDBY“ in Analyze/Manual/Off.
 Filter lassen sich per Doppelklick setzen, mit der
 Maus ziehen, per Mausrad in Q ändern und per Rechtsklick einzeln löschen.
 Der **MANAGER**-Knopf öffnet eine Liste aller Filter und die Feedback History:
