@@ -391,9 +391,19 @@ namespace
 
         // processBlock() publishes a changed host latency lock-free; the
         // processor's 25 ms message-thread timer applies it via
-        // setLatencySamples(). Let that timer fire synchronously in the test.
-        juce::Thread::sleep (35);
-        juce::Timer::callPendingTimersSynchronously();
+        // setLatencySamples(). Dispatch that timer synchronously here and poll
+        // until the published value has landed: JUCE's timer thread starts
+        // asynchronously and its first wake-up can exceed 35 ms on a loaded
+        // CI runner (macOS run 47 failed exactly there). Bounded to ~1 s.
+        for (int attempt = 0; attempt < 100; ++attempt)
+        {
+            juce::Timer::callPendingTimersSynchronously();
+
+            if (processor.getLatencySamples() == processor.getEngine().getNoiseLatencySamples())
+                break;
+
+            juce::Thread::sleep (10);
+        }
     }
 
     // pluginval strictness level 9 disables allocations around processBlock().

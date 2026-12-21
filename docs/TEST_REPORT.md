@@ -80,7 +80,9 @@ Enthalten sind unter anderem:
   Analyze/Manual 0; Hunt 2047; 0 dB 0; 9 dB Vocals 2047. Nach dem Roundtrip
   wieder 2047 Samples. Der Audio-Callback veröffentlicht die Latenz nur
   lock-free (`pendingLatency`); der 25-ms-Timer auf dem Message-Thread setzt
-  `setLatencySamples()` (im Test über `Timer::callPendingTimersSynchronously`).
+  `setLatencySamples()` (im Test über `Timer::callPendingTimersSynchronously` in
+  einer Warteschleife bis ~1 s, weil der JUCE-Timer-Thread asynchron startet;
+  CI-Lauf 47 auf macOS scheiterte an der ersten 35-ms-Annahme).
 * Gültige Werte: `noiseReduction` 0–24 dB in 1-dB-Schritten, `noiseMode` 0–2,
   Default 0 dB/Speech.
 * Alle 18 Werkspresets: Latenz passt zu Modus und Noise-Einstellung, Werte in
