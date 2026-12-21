@@ -80,12 +80,19 @@ passendem Material testen:
 
 ### 4.4 Noise-Reduction (Netz B)
 
-1. `Noise Reduction = 0`: Referenz aufnehmen.
-2. `Noise Reduction = 8 / 12 / 18 dB`, Modi `Speech`, `Vocals`, `Music`.
+1. Regler `DENOISE` auf `OFF` (0 dB): Referenz aufnehmen; Statuszeile zeigt
+   keine Denoise-Angabe, Host-Latenz 0 Samples.
+2. `DENOISE` auf 8 / 12 / 18 dB, Modus-Tasten `SPEECH`, `VOCALS`, `MUSIC`
+   (Presets: Podcast Studio 18/Speech, Studio Dynamic 12/Vocals, Full Band
+   6/Music).
 3. Mit Lüfter/Klimaanlage/Rauschen im Raum: Rauschpegel und Nutzsignal
-   vergleichen (Pegel, Spektrogramm, subjektiver Höreindruck).
-4. Mit Gesang/Musik prüfen, dass Sustain und Höhen erhalten bleiben; Host-
-   Latenzanzeige mit 2047 Samples bei 48 kHz vergleichen.
+   vergleichen (Pegel, Spektrogramm, subjektiver Höreindruck); Statuszeile
+   muss z. B. „DENOISE 12 dB SPEECH +42,7 ms“ zeigen.
+4. Mit Gesang/Musik prüfen, dass Sustain und Höhen erhalten bleiben (Speech:
+   Presence ≥ 0,85, Vocals ≥ 0,50, Music ≥ 0,25 schützt ein Band vollständig);
+   Host-Latenzanzeige mit 2047 Samples bei 48 kHz vergleichen. Bei Wechsel auf
+   `ANALYZE`/`MANUAL` muss die Statuszeile `STANDBY` zeigen und die gemeldete
+   Latenz auf 0 Samples zurückgehen.
 5. Abbruch, falls hörbares Pumpen, verschluckte Silben oder ein zu hoher
    Latenzeindruck beim Monitoring auftritt; Parameter reduzieren.
 

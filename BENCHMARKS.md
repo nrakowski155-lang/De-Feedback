@@ -63,13 +63,26 @@ frühere Referenzwert der Engine ohne Noise-Stufe lag bei 41,8× Echtzeit
 (`docs/PERFORMANCE_REPORT.md`, anderer Korpus). Beide Werte zeigen ausreichend
 Headroom, ersetzen aber keine Langzeit-/Mehrinstanzmessung.
 
+### Stimmschutz (NoiseSuppressor, 12 dB, 48 kHz, Messung `tests/noise_test.cpp`)
+
+| Modus / Presence | Gemessene Absenkung |
+| --- | --- |
+| Speech, Presence 0,9 (Stimmband 300–3300 Hz) | **0,00 dB** (unangetastet) |
+| Speech, Presence 0,5 | −2,03 dB |
+| Speech, Presence 0 | −12 dB (Rauschband 7,5 kHz) |
+| Vocals, Presence 0,5 | 0,00 dB |
+| Vocals, Presence 0,1 | −6,14 dB |
+| Music, Presence 0,3 | 0,00 dB |
+
 ## 3. Testsuite
 
 | Suite | Checks | Ergebnis |
 | --- | --- | --- |
 | Bestehende DSP-/AI-Tests (`tests/dsp_test.cpp`) | 224 | **0 Fehler** (auch mit eingebundener Noise-Stufe) |
-| Neue Netz-B-/NoiseSuppressor-Tests (`tests/noise_test.cpp`) | 22 | **0 Fehler** |
-| Summe lokal ausgeführt | **246** | **0 Fehler** |
+| Netz-B-/NoiseSuppressor-Tests (`tests/noise_test.cpp`) | 32 | **0 Fehler** (inkl. Stimmschutz, Latenz-API, Reaktivierung) |
+| State-Tests (`tests/state_test.cpp`, JUCE 8.0.9, Linux-VM) | 73 | **0 Fehler** (28 Codec + 45 AudioProcessor) |
+| Summe lokal ausgeführt | **329** | **0 Fehler** |
+| GUI-Offscreen-Render (JUCE 8.0.9, 840×580 und 672×464) | – | gesichtet: 7 Hauptregler inkl. DENOISE, 3 Noise-Modus-Tasten, Statuszeile; keine Überlappung |
 
 Build-Befehl (Linux, ohne JUCE):
 

@@ -206,8 +206,9 @@ void Engine::reset()
 
 void Engine::setParameters (const Parameters& p)
 {
-    const bool modeChanged = (p.mode != params_.mode);
-    params_                = p;
+    const bool modeChanged      = (p.mode != params_.mode);
+    const bool noiseWasActive   = isNoiseStageActive();
+    params_                     = p;
 
     params_.sensitivityDb = std::clamp (params_.sensitivityDb, 3.0f, 30.0f);
     params_.maxNotches    = std::clamp (params_.maxNotches, 1, (int) kMaxNotches);
@@ -223,6 +224,14 @@ void Engine::setParameters (const Parameters& p)
 
     params_.noiseReductionDb = std::clamp (params_.noiseReductionDb, 0.0f, 24.0f);
     noise_.setParameters ({ params_.noiseReductionDb, params_.noiseMode });
+
+    // Entering or leaving the noise stage (mode switch, reduction to/from 0)
+    // starts from a clean overlap buffer. NoiseSuppressor only resets when its
+    // own enable flag changes, so a mode change that pauses the stage (for
+    // example Hunt -> Analyze -> Hunt) would otherwise replay stale audio from
+    // the last 2047 input samples when it resumes.
+    if (noiseWasActive != isNoiseStageActive())
+        noise_.reset();
 
     if (modeChanged)
     {
@@ -653,9 +662,9 @@ void Engine::process (float* left, float* right, int numSamples) noexcept
 
     // ---- 3b. Network B: hybrid noise suppression (optional, off by default) ---
     // Runs after the notch filters. Analyze and Manual never change the audio;
-    // Off has already returned above. Latency while enabled: one STFT frame.
-    if (params_.noiseReductionDb > 0.05f
-        && (params_.mode == Mode::Hunt || params_.mode == Mode::Dynamic))
+    // Off has already returned above. Effective latency while the stage runs:
+    // one STFT frame (2047 samples), reported via getNoiseLatencySamples().
+    if (isNoiseStageActive())
         noise_.process (left, right, numSamples);
 
     if (clearing_)

@@ -44,8 +44,10 @@ struct Parameters
     bool  autoQ         = true;   // derive the notch Q from the measured peak width
     Mode  mode          = Mode::Hunt;
     // Network B / hybrid noise suppression. 0 dB = bypass (no added latency).
-    // When enabled the stage adds one STFT frame (2048 samples) of latency;
-    // see Engine::getNoiseLatencySamples().
+    // The stage runs only in Hunt and Dynamic; when it runs it adds
+    // kLatencySamples (2047 samples = 42.65 ms at 48 kHz) of latency. Use
+    // Engine::isNoiseStageActive() / getNoiseLatencySamples() for the effective
+    // value; Analyze, Manual and Off never touch the audio and add no latency.
     float     noiseReductionDb = 0.0f;
     NoiseMode noiseMode        = NoiseMode::speech;
 };
@@ -279,8 +281,22 @@ public:
     // The AI worker posts the presence mask here; masks older than 500 ms are
     // ignored and the classical detector takes over. Audio-thread safe.
     void postAiNoiseMask (const ai::NoiseMask& mask) noexcept { noise_.postAiMask (mask); }
-    int  getNoiseLatencySamples() const noexcept { return noise_.getLatencySamples(); }
-    float getNoiseLatencyMs() const noexcept { return noise_.getLatencyMs(); }
+    // True when the noise stage actually processes audio: reduction > 0.05 dB
+    // in Hunt or Dynamic. Analyze, Manual and Off keep the audio untouched and
+    // therefore report zero latency even while a reduction value is stored.
+    bool isNoiseStageActive() const noexcept
+    {
+        return params_.noiseReductionDb > 0.05f
+            && (params_.mode == Mode::Hunt || params_.mode == Mode::Dynamic);
+    }
+    int  getNoiseLatencySamples() const noexcept
+    {
+        return isNoiseStageActive() ? noise_.getLatencySamples() : 0;
+    }
+    float getNoiseLatencyMs() const noexcept
+    {
+        return isNoiseStageActive() ? noise_.getLatencyMs() : 0.0f;
+    }
     float getNoiseReductionDb() const noexcept { return noise_.getLastReductionDb(); }
     bool  isNoiseUsingAiMask() const noexcept { return noise_.isUsingAiMask(); }
     static float displayBinToFreq (int bin, double sampleRate) noexcept

@@ -110,6 +110,7 @@ private:
     void addKnob (const juce::String& paramID, const juce::String& name,
                   std::function<juce::String (double)> format);
     void updateModeButtons();
+    void updateNoiseModeButtons();
     void updateStatus();
     void updateLockButton();
     void setManagerVisible (bool visible);
@@ -121,6 +122,7 @@ private:
 
     std::vector<std::unique_ptr<Knob>> knobs;
     juce::TextButton modeButtons[5];
+    juce::TextButton noiseModeButtons[3];
     juce::TextButton guardButton { "MUSIC GUARD" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> guardAttachment;
     juce::TextButton aiButton { "AI" };

@@ -234,8 +234,10 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Modell-Referenztest C++ vs. PyTorch | VERIFIED | 1,8e-7 auf drei Hold-out-Patches |
 | Ablation Netz vs. Heuristik | VERIFIED | 32 Engine-Patches, F1 1,00/FPR 0,00 vs. 0,67/1,00 |
 | pluginval in CI, Stufe steigern | VERIFIED (5–10) | Stufe 9 = keine Allokation im Callback; Stufe 10 in beta3 ohne weiteren Test |
-| State-Roundtrip, Preset-Migration | VERIFIED (CI) | pluginval State/State Restoration; lokaler Codec-Test 28 Checks, Processor-Teil mit 30 Checks in der CI |
-| GUI-Rendering-/Accessibility-Tests | BLOCKED | macOS |
+| State-Roundtrip, Preset-Migration | VERIFIED (VM + CI) | pluginval State/State Restoration; 73 State-Checks (28 Codec + 45 Processor) mit JUCE 8.0.9 in der Linux-VM und in der CI |
+| Netz B (NoiseNet-S + NoiseSuppressor) | VERIFIED (VM + CI) | 32 Noise-Checks: Stimmschutz (Presence 0,9 → 0,00 dB), Latenz-API 0 ↔ 2047, Reaktivierung ohne altes Audio, 0 Allokationen |
+| Netz-B-Bedienung (Editor, Presets, Latenz-Sync) | VERIFIED (VM) | Offscreen-Render 840×580/672×464: DENOISE, SPEECH/VOCALS/MUSIC, Statuszeile +42,6 ms/STANDBY; 8 von 18 Presets aktivieren Netz B; Latenz 0 ↔ 2047 in State-Tests |
+| GUI-Rendering-/Accessibility-Tests | BLOCKED | macOS (Offscreen-Render in Linux-VM gesichtet; nativer Test offen) |
 | Audioqualität: Gain Before Feedback, Erkennungs-/Unterdrückungszeit, Filtertiefe/-breite, Pegel | VERIFIED | 70 ms, 0,252 → 0,000, Tiefe 18 dB, Auto-Q |
 | THD+N, Gruppenlaufzeit, Transienten | OPEN | |
 | Baseline + Vergleich | VERIFIED | Werte in `PERFORMANCE_REPORT.md` |
@@ -293,7 +295,7 @@ dieser Umgebung belegt. Alles andere ist ausdrücklich nicht verifiziert.
 | Keine reproduzierbaren Abstürze | BLOCKED (kein GUI-Lauf) |
 | Keine bekannten Datenrennen | VERIFIED (Durchsicht) |
 | Keine relevanten Speicherlecks | BLOCKED (kein ASan-Lauf) |
-| Alle automatisierten Tests grün | VERIFIED (224/224) |
+| Alle automatisierten Tests grün | VERIFIED (329/329) |
 | Alle Plugin-Validierungen grün | VERIFIED (Stufen 5–10) |
 | Installer zuverlässig getestet | BLOCKED (macOS) |
 | Reale Performance-Messungen | VERIFIED (41,8×) |

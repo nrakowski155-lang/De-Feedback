@@ -27,6 +27,35 @@ namespace
         }
         return 1.0f;
     }
+
+    // Presence at which a band counts as fully wanted and is left untouched
+    // (weight 0). Speech protects the voice most, music only bands without any
+    // clear wanted-source evidence.
+    inline float protectionThreshold (NoiseMode mode) noexcept
+    {
+        switch (mode)
+        {
+            case NoiseMode::speech: return 0.85f;
+            case NoiseMode::vocals: return 0.50f;
+            case NoiseMode::music:  return 0.25f;
+        }
+        return 0.85f;
+    }
+
+    // Voice-preserving gain weight in [0, 1]: 0 = band is fully protected,
+    // 1 = band is noise only. The quadratic curve keeps a strong presence
+    // (voice harmonics, consonants) practically untouched, while a weak
+    // presence already reduces the cut noticeably. This is what keeps the
+    // voice natural instead of thin or metallic: no band that carries wanted
+    // signal is cut as hard as a noise-only band, and the transition between
+    // both is smooth (no audible gain steps between adjacent bands/frames).
+    inline float presenceOpenness (float presence, NoiseMode mode) noexcept
+    {
+        const float threshold = protectionThreshold (mode);
+        const float guarded  = std::clamp (presence / threshold, 0.0f, 1.0f);
+        const float open     = 1.0f - guarded;
+        return open * open;
+    }
 }
 
 NoiseSuppressor::NoiseSuppressor()
@@ -247,17 +276,17 @@ void NoiseSuppressor::processFrame() noexcept
         const float presence = maskFresh_ ? std::clamp (latestMask_.presence[(size_t) b], 0.0f, 1.0f)
                                           : classical;
 
-        float reduction = params_.reductionDb * scale;
+        const float reduction = params_.reductionDb * scale;
 
-        // Music mode is deliberately conservative: a band with any clear
-        // wanted-source evidence is left untouched.
-        if (params_.mode == NoiseMode::music && presence > 0.25f)
-            reduction = 0.0f;
+        // Voice protection: presence above the mode threshold leaves the band
+        // completely untouched (see presenceOpenness). Music mode therefore
+        // protects every band with any clear wanted-source evidence.
+        const float openness = presenceOpenness (presence, params_.mode);
 
         // Below ~80 dBFS absolute there is nothing audible to clean.
         const float noiseGate = std::clamp ((level + 80.0f) / 20.0f, 0.0f, 1.0f);
 
-        bandGainDb[(size_t) b] = -reduction * (1.0f - presence) * noiseGate;
+        bandGainDb[(size_t) b] = -reduction * openness * noiseGate;
     }
 
     // Smooth the band gains over frequency so adjacent bands do not jump.

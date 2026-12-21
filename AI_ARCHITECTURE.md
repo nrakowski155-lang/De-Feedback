@@ -70,9 +70,14 @@ macht die DSP-Stufe.
 2. Bandpegel in 64 Mel-Bändern (100 Hz–16 kHz).
 3. Präsenz je Band: frische KI-Maske (≤ 500 ms) oder **klassischer Fallback**
    (Minimum-Statistics-Rauschboden, ~0,5 s Anstiegszeit).
-4. Band-Gain: `-reductionDb × (1 − presence) × Mode-Faktor × Pegel-Gate`.
-   Modi: `Speech` 100 %, `Vocals` 80 %, `Music` 50 % und in `Music` bleiben
-   Bänder mit `presence > 0.25` unangetastet.
+4. Band-Gain: `-reductionDb × openness × Mode-Faktor × Pegel-Gate` mit
+   `openness = (1 − clamp(presence / Schutzschwelle, 0, 1))²`.
+   Schutzschwellen: `Speech` 0,85, `Vocals` 0,50, `Music` 0,25; ab der Schwelle
+   bleibt ein Band unangetastet (Gewicht 0). Mode-Faktor: `Speech` 1,0,
+   `Vocals` 0,8, `Music` 0,5. Die weiche quadratische Kurve schont Stimme,
+   Konsonanten und Sustain; nur Bänder ohne gewollte Quelle werden voll
+   abgesenkt. Messwerte bei 12 dB: Presence 0,9 → 0,00 dB, Speech 0,5 →
+   −2,03 dB, Vocals 0,5 → 0,00 dB, Vocals 0,1 → −6,14 dB, Presence 0 → −12 dB.
 5. Glättung: über die Frequenz (3 Bänder) und über die Zeit je FFT-Bin
    (Absenken ~15 ms, Erholen ~120 ms → kein Pumpen).
 6. Hermitesche Spiegelung der Spektralbins, inverse FFT, Overlap-Add mit COLA-
@@ -81,12 +86,14 @@ macht die DSP-Stufe.
 | Eigenschaft | Wert |
 | --- | --- |
 | Zusätzliche Latenz (aktiv) | **2047 Samples**: 42,65 ms @ 48 kHz, 21,32 ms @ 96 kHz, 10,66 ms @ 192 kHz |
-| Latenz (aus / `reductionDb = 0`) | **0 Samples**, Stage wird nicht aufgerufen |
+| Latenz (aus / `reductionDb = 0`) | **0 Samples**, Stage wird nicht aufgerufen; ebenso in `Analyze`, `Manual` und `Off` |
+| Latenzmeldung | `Engine::isNoiseStageActive()`; Plugin meldet die effektive Latenz in `prepareToPlay()` und aktualisiert sie bei Änderung über `setLatencySamples()` |
+| Reaktivierung | Ein-/Ausstieg der Stufe setzt den STFT-Puffer zurück (kein altes Audio nach Hunt → Analyze → Hunt) |
 | Rekonstruktion bei Gain 1 | max. Fehler **1,19e-7** (verzögertes Eingangssignal) |
 | Einstellbereich | 0 … 24 dB maximale Absenkung |
 | Verstärkung | niemals (Gains ≤ 0 dB) |
 | Allokation im Audio-Thread | 0 (`tests/noise_test.cpp`) |
-| Schutz | Maske veraltet/fehlt → klassischer Fallback; `Analyze`/`Manual`/`Off` ändern das Audio nicht |
+| Schutz | Maske veraltet/fehlt → klassischer Fallback; Presence über Modusschwelle → Band unangetastet; `Analyze`/`Manual`/`Off` ändern das Audio nicht |
 
 ## 4. Netzwerk C – Adaptive Signalanalyse (Kontext)
 
@@ -130,11 +137,11 @@ implementiert**. Begründung nach der Vorgabe „nur bei nachweisbarem Vorteil�
 | Ultra Low Latency | `noiseReduction = 0` (0 Samples Zusatzlatenz), Preset „Monitor Max“ |
 | Maximum Quality | `noiseReduction > 0` (z. B. 12–18 dB) in `Speech`/`Vocals`, Preset „Podcast Studio“ |
 
-Die Zuordnung ist als Parameterkombination/Preset dokumentiert und über Host-
-Automation erreichbar. Die neuen Parameter `noiseReduction` und `noiseMode`
-sind im Plugin registriert; **Bedienelemente im Editor und eigene Presets für
-die sieben Modi wurden in diesem Schritt nicht ergänzt** (kein GUI-Lauf in der
-VM, siehe `DEVELOPMENT_PROGRESS.md`).
+Die Zuordnung ist über die Werkspresets hinterlegt (8 von 18 Presets aktivieren
+Netz B; „Monitor Max“ bleibt bei 0 dB und 0 Samples) und im Editor direkt
+wählbar: Regler **DENOISE**, Tasten **SPEECH / VOCALS / MUSIC**, Statuszeile
+mit dB, Modus und wirksamer Latenz bzw. „STANDBY“ in Analyze/Manual/Off.
+Host-Automation der Parameter `noiseReduction` und `noiseMode` bleibt möglich.
 
 ## 7. Latenzbilanz
 
@@ -146,7 +153,12 @@ VM, siehe `DEVELOPMENT_PROGRESS.md`).
 | Netz B Inference | 8,37 ms/Patch auf 2 vCPUs (Worker) |
 | Host-Puffer (Gesamtlatenz des Systems) | vom Host bestimmt, nicht Teil dieses Plugins |
 
-Die Latenz des Noise-Moduls meldet das Plugin über `setLatencySamples()` in
-`prepareToPlay()`. Wird `noiseReduction` zur Laufzeit von 0 auf > 0 geändert,
-muss der Host das Plugin neu vorbereiten (oder die Latenz neu abfragen), damit
-die gemeldete Latenz aktualisiert wird — dokumentierte Einschränkung.
+Die effektive Latenz des Noise-Moduls meldet das Plugin über
+`setLatencySamples()`: in `prepareToPlay()` und in jedem `processBlock()`, in
+dem sich die wirksame Latenz ändert (Moduswechsel, Reduktion 0 ↔ > 0, Preset
+oder Host-State). Die Stufe läuft nur in Hunt und Dynamic; Analyze, Manual und
+Off ändern das Audio nicht und melden 0 Samples. Beim Ein- und Ausstieg der
+Stufe wird der STFT-Puffer zurückgesetzt, damit kein altes Audio nachklingt.
+Der zusätzliche „approach“-Vorhersagezweig für noch frühere Schnitte wurde
+experimentell geprüft und verworfen (Dips auf gehaltenen Akkorden); die
+bestehende Onset-, Fast-Lane- und proaktive Spur bleibt unverändert.

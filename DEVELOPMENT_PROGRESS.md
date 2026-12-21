@@ -3,6 +3,46 @@
 Stand: 2026-12-21. Diese Datei ist die laufende Fortschrittsdatei. Jede
 Sitzung trägt oben einen neuen Block ein und lässt ältere Blöcke stehen.
 
+## Integrations-Block 2026-12-21 (Netz B im Hauptzweig)
+
+Branch `freebuff/e88dd39e053dc18905c4fea4` (Commit `f6a3929`) per Fast-Forward
+in den Arbeitsbranch übernommen. Ziel: Netz B in Logic Pro testbar machen und
+also neue PKG über die macOS-CI veröffentlichen. Der Feedback-Algorithmus
+(proaktive Spur, Onset-Spur, Fast Lane, Schwellen) bleibt unverändert.
+
+### In diesem Block umgesetzt und geprüft
+
+| Punkt | Umsetzung | Nachweis |
+| --- | --- | --- |
+| Stimmschutz | `NoiseSuppressor`: Gewicht `(1 − clamp(presence/Schwelle, 0, 1))²`; Schwellen Speech 0,85 / Vocals 0,50 / Music 0,25; Kappung 100/80/50 % | Presence 0,9 → 0,00 dB; Speech 0,5 → −2,03 dB; Vocals 0,5 → 0,00 dB; Vocals 0,1 → −6,14 dB; Rauschband ohne Presence −12 dB |
+| Latenz-API | `Engine::isNoiseStageActive()`; `getNoiseLatencySamples/Ms` = 0 außer Hunt/Dynamic mit Reduktion > 0,05 dB; Puffer-Reset beim Ein-/Ausstieg der Stufe (Hunt → Analyze → Hunt) | 4 Latenz-Checks + Reaktivierungs-Check (max. Pegel 0,00e+00) in `tests/noise_test.cpp` |
+| Plugin-Latenz | `collectParameters()`; `prepareToPlay()` setzt Parameter und Latenz; `processBlock()` ruft `setLatencySamples()` nur bei Änderung; AI-Worker läuft nur bei aktiver Stufe | `tests/state_test.cpp`: Latenz 0 ↔ 2047 bei Preset-, Modus- und dB-Wechsel, alle 18 Presets, `processBlock` ohne Allokation |
+| Presets | 8 von 18 Presets aktivieren Netz B (Studio Dynamic 12/Vocals, Speech 12/Speech, Full Band 6/Music, Choir & Ensemble 6/Music, Worship 6/Music, Conference 12/Speech, Podcast Studio 18/Speech, Singer-Songwriter 9/Vocals); übrige 0/Speech; `setCurrentProgram()` setzt beide Parameter | Preset-Checks in `tests/state_test.cpp` |
+| Editor | 7. Hauptregler DENOISE (0–24 dB, „OFF“ bei 0), Tasten SPEECH/VOCALS/MUSIC, Statuszeile über dem Footer („DENOISE 18 dB SPEECH +42,7 ms“ bzw. „STANDBY“), Tooltips, Untertitel „NOISE AI“ | Offscreen-Render mit JUCE 8.0.9 bei 840×580 und 672×464 gesichtet (Linux-VM, DejaVu); nicht auf macOS/Logic |
+| Editor-Fehler behoben | `SliderAttachment` (JUCE 8) überschreibt `textFromValueFunction` → kompakte Anzeige danach installiert; `drawText` mit UTF-8-Literal „·“ → `String::fromUTF8` | Vorher „24.0000038“/„99.9999924“ und „Â·“, danach „24“/„100“ und „·“ im Render |
+| Prädiktion | Zusätzlicher „approach“-Vorhersagezweig experimentell geprüft und verworfen (Dips auf gehaltenem Akkord, 660 Hz, ~9 dB unter Programm); bestehende Onset-, Fast-Lane- und proaktive Spur unverändert | Analyse in `/tmp`-Proben, kein Code übernommen |
+| Tests | Noise 32, State 73 (28 Codec + 45 Processor), DSP 224 | **329 Checks, 0 Fehler** lokal in der Linux-VM |
+| Build-Nachweis | JUCE 8.0.9 geklont; mit CMake/Ninja und extrahierten Ubuntu-Headern (X11-Kern, FreeType, Fontconfig, zlib) `defb_state_tests`, `defb_dsp_tests`, `defb_noise_tests` gebaut und ausgeführt (ALSA=0, X11-Extras=0) | `PluginProcessor.cpp` und `PluginEditor.cpp` kompiliert und gelinkt; vollen macOS-Build (AU/VST3, auval, pluginval, PKG) macht die CI |
+
+### Ehrliche Grenzen
+
+* Kein macOS/Xcode, kein Logic Pro, kein Audio-Gerät, kein X-Display: Der
+  echte AU-Test, pluginval, Hörtest und die native macOS-Darstellung des
+  Editors stehen aus (CI bzw. Nutzer-Test).
+* „Rückkopplung vor der Hörbarkeit entfernen“ ist mit synthetischen Messungen
+  belegt (erste Reaktion ~70 ms, schnelle Howls werden im Aufbau geschnitten),
+  nicht mit einem Hörtest. Der zusätzliche „approach“-Detektor war nicht
+  zuverlässig und wurde deshalb nicht eingebaut.
+* Der Stimmschutz ist messtechnisch belegt (siehe oben); mit echter Stimme ist
+  er erst im Hörtest vollständig überprüfbar.
+* Netz B ist vollständig synthetisch trainiert; Felddaten fehlen.
+
+### Arbeitsbranch / Repo
+
+Branch `freebuff/181bf6091d3b11a2c6422f0b` (Merge `f6a3929`). Push auf `main`
+und CI-Lauf (Build, Tests, pluginval, PKG, Rolling-Release `latest`) werden im
+Anschluss an diesen Block ausgeführt.
+
 ## Arbeitsstand-Block 2026-12-21
 
 ### Ausgangslage (vor dieser Sitzung)

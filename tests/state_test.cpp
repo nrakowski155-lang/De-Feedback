@@ -425,6 +425,14 @@ static void testProcessorRoundTrip()
     processor.getEngine().addManualNotch (4200.0f, 12.0f, 9.0f);
     pump (processor, 3);
 
+    check (processor.getLatencySamples() == defb::NoiseSuppressor::kLatencySamples
+           && processor.getEngine().getNoiseLatencySamples() == defb::NoiseSuppressor::kLatencySamples,
+           "Full-Band-Preset meldet 2047 Samples Latenz",
+           juce::String (processor.getLatencySamples()));
+    check (std::abs (parameterValue (processor, "noiseReduction") - 6.0f) < 0.01f
+           && std::abs (parameterValue (processor, "noiseMode") - 2.0f) < 0.01f,
+           "Full-Band-Preset setzt Netz B auf 6 dB Music");
+
     check (defb_test::watchWorks(), "Allokationswaechter erkennt eine Allokation (Positivkontrolle)");
 
     const int blockAllocations = pumpAndCountAllocations (processor, 4);
@@ -456,6 +464,10 @@ static void testProcessorRoundTrip()
     setParameter (processor, "musicGuard", 1.0f);
     pump (processor, 4);
 
+    check (processor.getLatencySamples() == 0,
+           "Live-Vocal-Preset (0 dB) meldet 0 Samples Latenz",
+           juce::String (processor.getLatencySamples()));
+
     processor.setStateInformation (state.getData(), (int) state.getSize());
     pump (processor, 3);
 
@@ -471,6 +483,12 @@ static void testProcessorRoundTrip()
            "Parameter 'width' ueberlebt");
     check (std::abs (parameterValue (processor, "musicGuard") - guard) < 0.01f,
            "Schalter 'musicGuard' ueberlebt");
+    check (std::abs (parameterValue (processor, "noiseReduction") - 6.0f) < 0.01f
+           && std::abs (parameterValue (processor, "noiseMode") - 2.0f) < 0.01f,
+           "Netz-B-Parameter ueberleben den Roundtrip");
+    check (processor.getLatencySamples() == defb::NoiseSuppressor::kLatencySamples,
+           "Latenz nach dem Roundtrip wieder 2047 Samples",
+           juce::String (processor.getLatencySamples()));
 
     defb::SavedNotch after[defb::Engine::kMaxNotches] {};
     const int afterCount = processor.getEngine().getSavedNotches (after, defb::Engine::kMaxNotches);
@@ -540,6 +558,93 @@ static void testPresetRoundTrip()
     }
 }
 
+static void testProcessorLatencyAndNoise()
+{
+    std::printf ("\nAudioProcessor: Netz-B-Latenz und Presets\n");
+
+    DeFeedbackAudioProcessor processor;
+    processor.prepareToPlay (48000.0, 256);
+
+    check (processor.getLatencySamples() == 0
+           && std::abs (parameterValue (processor, "noiseReduction")) < 0.01f
+           && std::abs (parameterValue (processor, "noiseMode")) < 0.01f,
+           "Default: 0 dB Noise, Speech, 0 Samples Latenz");
+
+    // Podcast Studio (program 14): Dynamic, 18 dB, Speech -> stage active.
+    processor.setCurrentProgram (14);
+    pump (processor, 1);
+    check (processor.getLatencySamples() == defb::NoiseSuppressor::kLatencySamples
+           && std::abs (parameterValue (processor, "noiseReduction") - 18.0f) < 0.01f
+           && std::abs (parameterValue (processor, "noiseMode")) < 0.01f,
+           "Podcast-Studio-Preset aktiviert Netz B (18 dB Speech) mit 2047 Samples Latenz",
+           juce::String (processor.getLatencySamples()));
+
+    setParameter (processor, "mode", 3.0f); // Analyze
+    pump (processor, 1);
+    check (processor.getLatencySamples() == 0 && processor.getEngine().getNoiseLatencySamples() == 0,
+           "Analyze: 0 Samples Latenz trotz Noise-Einstellung",
+           juce::String (processor.getLatencySamples()));
+
+    setParameter (processor, "mode", 4.0f); // Manual
+    pump (processor, 1);
+    check (processor.getLatencySamples() == 0,
+           "Manual: 0 Samples Latenz", juce::String (processor.getLatencySamples()));
+
+    setParameter (processor, "mode", 1.0f); // Hunt
+    pump (processor, 1);
+    check (processor.getLatencySamples() == defb::NoiseSuppressor::kLatencySamples,
+           "Hunt: 2047 Samples Latenz", juce::String (processor.getLatencySamples()));
+
+    setParameter (processor, "noiseReduction", 0.0f);
+    pump (processor, 1);
+    check (processor.getLatencySamples() == 0,
+           "0 dB: 0 Samples Latenz", juce::String (processor.getLatencySamples()));
+
+    setParameter (processor, "noiseReduction", 9.0f);
+    setParameter (processor, "noiseMode", 1.0f); // Vocals
+    pump (processor, 1);
+    check (processor.getLatencySamples() == defb::NoiseSuppressor::kLatencySamples
+           && std::abs (parameterValue (processor, "noiseMode") - 1.0f) < 0.01f,
+           "9 dB Vocals: 2047 Samples Latenz", juce::String (processor.getLatencySamples()));
+
+    const int allocations = pumpAndCountAllocations (processor, 4);
+    check (allocations == 0, "processBlock mit aktivem NoiseSuppressor ohne Allokation",
+           juce::String (allocations));
+
+    // Every factory preset must report the latency that matches its noise
+    // settings and detector mode.
+    bool latenciesMatch = true;
+    int activePresets = 0;
+    juce::String detail;
+
+    for (int program = 0; program < processor.getNumPrograms(); ++program)
+    {
+        processor.setCurrentProgram (program);
+        pump (processor, 1);
+
+        const float noise     = parameterValue (processor, "noiseReduction");
+        const int noiseMode   = (int) std::lround (parameterValue (processor, "noiseMode"));
+        const int mode        = (int) std::lround (parameterValue (processor, "mode"));
+        const bool active     = noise > 0.05f && (mode == 1 || mode == 2);
+        const int expected    = active ? defb::NoiseSuppressor::kLatencySamples : 0;
+
+        if (active)
+            ++activePresets;
+
+        if (noise < -0.01f || noise > 24.01f || noiseMode < 0 || noiseMode > 2
+            || processor.getLatencySamples() != expected
+            || processor.getEngine().getNoiseLatencySamples() != expected)
+        {
+            latenciesMatch = false;
+            detail << program << ":" << processor.getLatencySamples() << " ";
+        }
+    }
+
+    check (latenciesMatch, "Latenz passt zu allen 18 Presets", detail);
+    check (activePresets == 8, "acht Presets aktivieren die Noise Reduction",
+           juce::String (activePresets));
+}
+
 static void testProcessorRejectsForeignState()
 {
     std::printf ("\nAudioProcessor: fremder Zustand\n");
@@ -602,6 +707,7 @@ int main()
 #ifdef DEFB_STATE_TEST_PROCESSOR
     testProcessorRoundTrip();
     testPresetRoundTrip();
+    testProcessorLatencyAndNoise();
     testProcessorRejectsForeignState();
 #endif
 

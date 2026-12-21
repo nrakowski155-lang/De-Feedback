@@ -367,6 +367,207 @@ static void testEngineIntegration()
     }
 }
 
+// ---------------------------------------------------------------------------
+// Band mid frequencies of the suppressor (same mel map as NoiseSuppressor).
+static std::vector<float> bandPresence (double sr, double loHz, double hiHz, float value)
+{
+    const double fLow  = std::min (100.0, sr * 0.4);
+    const double fHigh = std::min (16000.0, sr * 0.45);
+    const auto mel = [] (double f) { return 2595.0 * std::log10 (1.0 + f / 700.0); };
+    const auto hzMel = [] (double m) { return 700.0 * (std::pow (10.0, m / 2595.0) - 1.0); };
+    const double mLow  = mel (fLow);
+    const double mHigh = mel (fHigh);
+
+    std::vector<float> presence ((size_t) NoiseSuppressor::kNumBands, 0.0f);
+
+    for (int b = 0; b < NoiseSuppressor::kNumBands; ++b)
+    {
+        const double mid = 0.5 * (hzMel (mLow + (mHigh - mLow) * (double) b / (double) NoiseSuppressor::kNumBands)
+                                + hzMel (mLow + (mHigh - mLow) * (double) (b + 1) / (double) NoiseSuppressor::kNumBands));
+        if (mid >= loHz && mid <= hiHz)
+            presence[(size_t) b] = value;
+    }
+
+    return presence;
+}
+
+static void runSuppressor (NoiseSuppressor& ns, const std::vector<float>& in,
+                           std::vector<float>& out, const std::vector<float>& presence)
+{
+    ai::NoiseMask mask {};
+    for (int b = 0; b < ai::kNumBands; ++b)
+        mask.presence[(size_t) b] = presence[(size_t) b];
+
+    out = in;
+
+    for (int start = 0; start < (int) in.size(); start += 256)
+    {
+        mask.timestampMs = ai::nowMs();
+        ns.postAiMask (mask);
+        ns.process (out.data() + start, nullptr, std::min (256, (int) in.size() - start));
+    }
+}
+
+static double toneDbChange (double sr, NoiseMode mode, float reductionDb, float presenceValue)
+{
+    const int total = (int) (sr * 3.0);
+    NoiseSuppressor ns;
+    ns.prepare (sr);
+    ns.setParameters ({ reductionDb, mode });
+
+    const auto presence = bandPresence (sr, 0.0, sr, presenceValue);
+    std::vector<float> in ((size_t) total), out;
+    for (int i = 0; i < total; ++i)
+        in[(size_t) i] = 0.2f * (float) std::sin (2.0 * kPi * 1000.0 * (double) i / sr);
+
+    runSuppressor (ns, in, out, presence);
+
+    const double before = toneAmplitude (in, 1000.0, sr, 4096, 16000);
+    const double after  = toneAmplitude (out, 1000.0, sr, (size_t) (total - sr / 2), (size_t) total);
+    return 20.0 * std::log10 (std::max (after, 1e-9) / std::max (before, 1e-9));
+}
+
+static void testVoiceProtectionAndLatency()
+{
+    std::printf ("\nStimmschutz, Latenz-API, Reaktivierung\n");
+    const double sr = 48000.0;
+    const int total = (int) (sr * 3.0);
+    char buf[200];
+
+    // Voice protection: speech mode, 12 dB, presence 0.9 in the voice band
+    // (300..3300 Hz) and 0 elsewhere. The voice tone must stay untouched while
+    // the tone in a noise-only band is attenuated.
+    {
+        NoiseSuppressor ns;
+        ns.prepare (sr);
+        ns.setParameters ({ 12.0f, NoiseMode::speech });
+
+        const auto presence = bandPresence (sr, 300.0, 3300.0, 0.9f);
+        std::vector<float> in ((size_t) total), out;
+        for (int i = 0; i < total; ++i)
+        {
+            const double t = (double) i / sr;
+            in[(size_t) i] = 0.2f * (float) std::sin (2.0 * kPi * 1000.0 * t)
+                           + 0.2f * (float) std::sin (2.0 * kPi * 7500.0 * t);
+        }
+
+        runSuppressor (ns, in, out, presence);
+
+        const double voiceBefore = toneAmplitude (in, 1000.0, sr, 4096, 16000);
+        const double voiceAfter  = toneAmplitude (out, 1000.0, sr, (size_t) (total - sr / 2), (size_t) total);
+        const double voiceDb = 20.0 * std::log10 (std::max (voiceAfter, 1e-9) / std::max (voiceBefore, 1e-9));
+        std::snprintf (buf, sizeof buf, "%.2f dB bei 1 kHz (Presence 0,9)", voiceDb);
+        check (std::abs (voiceDb) < 0.3, "Stimmband (Presence 0,9) bleibt unangetastet", buf);
+
+        const double noiseBefore = toneAmplitude (in, 7500.0, sr, 4096, 16000);
+        const double noiseAfter  = toneAmplitude (out, 7500.0, sr, (size_t) (total - sr / 2), (size_t) total);
+        const double noiseDb = 20.0 * std::log10 (std::max (noiseAfter, 1e-9) / std::max (noiseBefore, 1e-9));
+        std::snprintf (buf, sizeof buf, "%.2f dB bei 7,5 kHz (Presence 0)", noiseDb);
+        check (noiseDb < -9.0, "Rauschband ohne Presence wird weiter gedaempft", buf);
+    }
+
+    // Smooth voice-protection curve (Speech threshold 0.85, quadratic weight):
+    // presence 0.5 -> 12 * (1 - 0.5/0.85)^2 = 2.03 dB.
+    {
+        const double db = toneDbChange (sr, NoiseMode::speech, 12.0f, 0.5f);
+        std::snprintf (buf, sizeof buf, "%.2f dB (Soll ~-2,0 dB)", db);
+        check (std::abs (db + 2.0) < 0.6, "Speech: Presence 0,5 wird nur leicht gedaempft", buf);
+    }
+
+    // Vocals threshold 0.50: presence 0.5 is fully protected.
+    {
+        const double db = toneDbChange (sr, NoiseMode::vocals, 12.0f, 0.5f);
+        std::snprintf (buf, sizeof buf, "%.2f dB", db);
+        check (std::abs (db) < 0.3, "Vocals: Presence 0,5 bleibt vollstaendig geschuetzt", buf);
+    }
+
+    // Vocals: presence 0.1 -> 12 * 0.8 * (1 - 0.1/0.5)^2 = 6.14 dB.
+    {
+        const double db = toneDbChange (sr, NoiseMode::vocals, 12.0f, 0.1f);
+        std::snprintf (buf, sizeof buf, "%.2f dB (Soll ~-6,1 dB)", db);
+        check (std::abs (db + 6.1) < 0.8, "Vocals: Presence 0,1 folgt der Schutz-Kurve", buf);
+    }
+
+    // Effective latency API of the engine: only Hunt/Dynamic with reduction
+    // enabled run the noise stage and add latency.
+    {
+        Engine engine;
+        engine.prepare (sr, 256);
+
+        Parameters q;
+        q.mode = Mode::Hunt;
+        q.noiseReductionDb = 12.0f;
+        engine.setParameters (q);
+        check (engine.isNoiseStageActive() && engine.getNoiseLatencySamples() == 2047
+               && std::abs (engine.getNoiseLatencyMs() - 42.65f) < 0.1f,
+               "Hunt mit 12 dB: Stufe aktiv, 2047 Samples (42,65 ms)");
+
+        q.mode = Mode::Dynamic;
+        engine.setParameters (q);
+        check (engine.isNoiseStageActive() && engine.getNoiseLatencySamples() == 2047,
+               "Dynamic mit 12 dB: Stufe aktiv, 2047 Samples");
+
+        q.mode = Mode::Analyze;
+        engine.setParameters (q);
+        const bool analyzeZero = ! engine.isNoiseStageActive() && engine.getNoiseLatencySamples() == 0;
+        q.mode = Mode::Manual;
+        engine.setParameters (q);
+        const bool manualZero = ! engine.isNoiseStageActive() && engine.getNoiseLatencySamples() == 0;
+        check (analyzeZero && manualZero, "Analyze und Manual: Stufe inaktiv, 0 Samples Latenz");
+
+        q.mode = Mode::Hunt;
+        q.noiseReductionDb = 0.0f;
+        engine.setParameters (q);
+        check (! engine.isNoiseStageActive() && engine.getNoiseLatencySamples() == 0,
+               "Hunt mit 0 dB: Stufe inaktiv, 0 Samples Latenz");
+    }
+
+    // Hunt -> Analyze -> Hunt must not replay audio buffered before the pause.
+    {
+        Engine engine;
+        engine.prepare (sr, 256);
+
+        Parameters q;
+        q.mode = Mode::Hunt;
+        q.noiseReductionDb = 12.0f;
+        engine.setParameters (q);
+
+        std::vector<float> l (256), r (256);
+        std::vector<float> silence (256, 0.0f), out;
+
+        for (int block = 0; block < 188; ++block) // ~1 s of 1 kHz at 0.25
+        {
+            for (int i = 0; i < 256; ++i)
+            {
+                const int n = block * 256 + i;
+                l[(size_t) i] = r[(size_t) i] = 0.25f * (float) std::sin (2.0 * kPi * 1000.0 * (double) n / sr);
+            }
+            engine.process (l.data(), r.data(), 256);
+        }
+
+        q.mode = Mode::Analyze;
+        engine.setParameters (q);
+        engine.process (silence.data(), silence.data(), 256);
+        engine.process (silence.data(), silence.data(), 256);
+
+        q.mode = Mode::Hunt;
+        engine.setParameters (q);
+
+        float maxAbs = 0.0f;
+        std::vector<float> zero (256, 0.0f);
+        for (int block = 0; block < 16; ++block)
+        {
+            std::vector<float> a = zero, b = zero;
+            engine.process (a.data(), b.data(), 256);
+            for (int i = 0; i < 256; ++i)
+                maxAbs = std::max (maxAbs, std::max (std::abs (a[(size_t) i]), std::abs (b[(size_t) i])));
+        }
+
+        std::snprintf (buf, sizeof buf, "max Pegel nach Reaktivierung=%.2e", (double) maxAbs);
+        check (maxAbs < 1.0e-6f, "Reaktivierung nach Analyze liefert kein altes Audio", buf);
+    }
+}
+
 int main()
 {
     std::printf ("De-Feedback NoiseNet-S / NoiseSuppressor Tests\n==============================================\n");
@@ -375,6 +576,7 @@ int main()
     testNoiseNetReference();
     testIdentityReconstruction();
     testEngineIntegration();
+    testVoiceProtectionAndLatency();
 
     std::printf ("\n-----------------------------\n");
     std::printf ("%d Checks, %d Fehler\n", gChecks, gFailures);

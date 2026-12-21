@@ -1,32 +1,37 @@
 # Test Report
 
-Ausgeführt am 2026-12-14 in der Linux-VM.
+Stand: 2026-12-21 (Linux-VM, 2 vCPUs, ohne macOS/Xcode).
 
-## Befehl
+## Befehle
+
+Rahmenfrei (DSP + Noise, g++, C++20):
 
 ```
-g++ -O2 -std=c++20 -Wall -Wextra -Wpedantic \
-    -I Source -I Source/dsp -I Source/ai -I tests \
-    tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/ai/MaskModel.cpp \
-    Source/ai/NeuralMaskModel.cpp -o /tmp/defb_tests && /tmp/defb_tests
+g++ -O2 -std=c++20 -Wall -Wextra -Wpedantic -I Source -I Source/dsp -I Source/ai -I tests \
+    tests/dsp_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/dsp/NoiseSuppressor.cpp \
+    Source/ai/MaskModel.cpp Source/ai/NeuralMaskModel.cpp Source/ai/NoiseMaskModel.cpp \
+    -o /tmp/defb_tests && /tmp/defb_tests
+g++ -O2 -std=c++20 -Wall -Wextra -Wpedantic -I Source -I Source/dsp -I Source/ai -I tests \
+    tests/noise_test.cpp Source/dsp/DeFeedbackEngine.cpp Source/dsp/NoiseSuppressor.cpp \
+    Source/ai/MaskModel.cpp Source/ai/NeuralMaskModel.cpp Source/ai/NoiseMaskModel.cpp \
+    -o /tmp/defb_noise_tests && /tmp/defb_noise_tests
 ```
 
-Zusätzlich: `-fsyntax-only` mit `-Wall -Wextra` für
-`Source/PluginProcessor.cpp` und `Source/PluginEditor.cpp` gegen JUCE 8.0.9
-(fehlerfrei, mit den `JucePlugin_*`-Defines aus `CMakeLists.txt`).
+State- und Processor-Tests mit JUCE 8.0.9 (CMake-Ziel `defb_state_tests`):
+JUCE 8.0.9 geklont, mit CMake/Ninja gebaut und die fehlenden Header/Libs für
+X11-Kern, FreeType, Fontconfig und zlib aus Ubuntu-Paketen extrahiert
+(ALSA=0, X11-Extras=0). Die macOS-CI baut dasselbe Ziel mit Xcode.
 
-## Ergebnis
+## Ergebnis (2026-12-21, Linux-VM)
 
 | Bereich | Checks | Ergebnis |
 | --- | --- | --- |
-| Gesamt | 224 | **0 Fehler** |
-| ResonanceNet-S | 6 | C++-Inferenz = PyTorch (1,8e-7); 8,30 ms/Patch (Wanduhr, M3); Gate: CPU-Zeit < 10 ms |
-| Ablation (48 kHz) | 3 | Netz F1 1,00 / FPR 0,00, Heuristik F1 0,67 / FPR 1,00 (32 Engine-Patches) |
-| Hochrate 96/192 kHz | 24 | Patch-Fenster 1,365 s, FFT 4096/8192, Ablation F1 1,00 / FPR 0,00 |
-| History/Filter-Datei | 18 | Ereignisse, CSV/JSON, Filter-CSV-Roundtrip, Phantom-Release und Gegenfall |
-| Manager-Layout | 24 | Mindest-, Standard-, breite und Maximalgröße ohne Überlappung |
-| Host-Zustand (Codec) | 28 | XML-Roundtrip, Defaults, Kappung, fremder Zustand, leere Liste |
-| Echtzeit-Allokation | 22 | `process()` ohne Allokation bei 44,1/48/96 kHz, Blöcken 64–1024, manuellem Filter, State-Restore und aktivem Notch |
+| DSP/ResonanceAI (`tests/dsp_test.cpp`) | 224 | **0 Fehler** |
+| Netz B / NoiseSuppressor (`tests/noise_test.cpp`) | 32 | **0 Fehler** |
+| State-Tests (`tests/state_test.cpp`) | 73 | **0 Fehler** (28 Codec + 45 AudioProcessor) |
+| Summe lokal ausgeführt | **329** | **0 Fehler** |
+
+### DSP-Korpus (unverändert, 224 Checks)
 
 Enthalten sind unter anderem:
 
@@ -38,65 +43,78 @@ Enthalten sind unter anderem:
   Glissando, Pfeifton mit Vibrato, Raumresonanz, Programm-Anstieg, gehaltener
   Ton unter dem Programm, Stille, Rauschen → **0 Notches**.
 * G13-Regression: Demo-Bett ohne Howls bei drei Pegeln → 0 Notches.
-* Filter: Antworttest im Manual-Modus, Auto-Q, Tiefe, Löschen, Sperren,
-  Kopplung an das Spektrum.
-* KI: Vertragstest, Maskenpfad, identische Frequenzwahl mit und ohne Maske.
-* Neuronales Modell: drei Hold-out-Patches gegen die PyTorch-Ausgabe,
-  Bandmaske und Clip-Kopf, Inferenzbudget, Worker-Pfad ohne Fehlauslösung auf
-  8 s Musik.
-* Ablation auf 32 echten Engine-Patches: 16 wachsende Resonanzen, 8 Musik,
-  8 gehaltene harmonische Töne. Das Netz trennt sie (F1 1,00), die Heuristik
-  markiert jede gehaltene Harmonische (FPR 1,00).
-* **Sample-Rate-Normierung der KI**: Bei 48/96/192 kHz wird der Patch auf
-  256 Frames × 5,33 ms = 1,365 s gehalten (Frame-Dezimierung 1/2/4). Die
-  KI-FFT nutzt 2048/4096/8192 Punkte, damit auch das Analysefenster bei allen
-  Raten ~42,7 ms lang ist. Nach 1 s sind die ältesten Patch-Frames noch leer,
-  die neuesten gefüllt; die Analyse läuft mit **15,8×** (96 kHz) und **7,6×**
-  (192 kHz) Echtzeit auf 2 vCPUs.
-* **Hochraten-Ablation**: je 6 positive und 6 negative echte Engine-Patches
-  bei 96 und 192 kHz. ResonanceNet-S: Precision/Recall/F1 **1,00**, FPR
-  **0,00** (Musik und gehaltene Harmonische je 0 Fehlalarme). Kleiner
-  synthetischer Korpus, kein Feldsatz.
-* **Feedback History**: Erkennung, Frequenz, Release und CLEAR werden
-  aufgezeichnet; CSV und JSON enthalten Kopfzeile/Schema und alle Ereignisse;
-  die History lässt sich leeren. Ein ausklingender, bereits entfernter Notch
-  erzeugt beim Slot-Reuse keinen zweiten Release-Eintrag.
-* **Manager-Layout**: Die ausgelagerte Geometrie wird bei 634×211, 792×264,
-  1200×400 und 1584×528 auf leere Rechtecke, Überlappungen, Abstände und
-  Mindestbreiten geprüft.
-* **Filter Manager**: Filter-CSV mit Frequenz, Q, Tiefe, Manuell- und
-  Sperr-Flag wird vollständig zurückgelesen; Semikolon und Kommentarzeilen
-  werden akzeptiert.
-* **Echtzeit-Allokation** (Spiegel von pluginval Stufe 9): Der Test ersetzt
-  `operator new` und zählt Allokationen auf dem aufrufenden Thread; eine
-  Positivkontrolle beweist, dass der Wächter eine Allokation sieht. `process()`
-  allokiert bei 44,1/48/96 kHz und allen pluginval-Blockgrößen 64–1024 nichts,
-  auch nicht beim Anwenden eines manuellen Filters, eines Host-State-Restores
-  oder mit aktivem, automatisch erkanntem Notch. Der Ausgang bleibt endlich.
-  In der CI prüft die AudioProcessor-Stufe dasselbe am echten `processBlock`.
+* Hochrate: Patch-Fenster 1,365 s und AI-FFT 2048/4096/8192; Ablation F1
+  1,00 / FPR 0,00 auf 12 Patches je Rate.
+* Feedback History, Filter-CSV-Roundtrip, Phantom-Release, Manager-Layout.
+* Echtzeit-Allokation: `process()` ohne Allokation bei 44,1/48/96 kHz, Blöcken
+  64–1024, manuellem Filter, State-Restore und aktivem Notch.
+
+### Netz B / NoiseSuppressor (32 Checks)
+
+* NoiseNet-S: C++-Inferenz = PyTorch (max. Presence-Diff und Clip-Diff unter
+  5e-4), Inferenzbudget p95 unter 10 ms CPU-Zeit, nullptr-Fall.
+* Rekonstruktion: Einheitsgain verzögert exakt (max. Fehler 1,19e-7, Latenz
+  2047 Samples = 42,65 ms bei 48 kHz); Bypass 0 Samples.
+* Daempfung: Presence 0 → −11,99 dB bei 12 dB Sollwert; Musik-Modus schützt
+  Bänder mit Quellsignal (0,00 dB); klassischer Fallback ohne KI-Maske
+  unterdrückt stationäres Rauschen (−10,3 dB nach 6 s).
+* **Stimmschutz:** Presence 0,9 im Stimmband (300–3300 Hz) → **0,00 dB** bei
+  1 kHz, gleichzeitig Rauschband bei 7,5 kHz (Presence 0) → −12 dB. Speech
+  Presence 0,5 → −2,03 dB; Vocals Presence 0,5 → 0,00 dB; Vocals Presence 0,1
+  → −6,14 dB.
+* Engine-Integration: Dämpfung −27,9 dB mit frischer KI-Maske; 0 Allokationen
+  im Audio-Thread; Analyze bleibt mit aktivem Netz B bit-exakt.
+* Latenz-API: Hunt/Dynamic mit 12 dB → Stufe aktiv, 2047 Samples (42,65 ms);
+  Analyze, Manual und 0 dB → inaktiv, 0 Samples.
+* Reaktivierung: Hunt → Analyze → Hunt liefert kein altes Audio (max. Pegel
+  nach Reaktivierung 0,00e+00).
+
+### AudioProcessor-Tests (45 Checks + 28 Codec-Checks)
+
+* State-Roundtrip: Parameter (inkl. `noiseReduction`/`noiseMode`), Preset-Index,
+  feste Filter; zweiter Speichervorgang byte-identisch.
+* Latenz-Synchronisation: Vollband-Preset (6 dB Music) meldet 2047 Samples,
+  Live-Vocal-Preset (0 dB) 0 Samples; Podcast Studio (18 dB Speech) 2047;
+  Analyze/Manual 0; Hunt 2047; 0 dB 0; 9 dB Vocals 2047. Nach dem Roundtrip
+  wieder 2047 Samples.
+* Alle 18 Werkspresets: Latenz passt zu Modus und Noise-Einstellung, Werte in
+  den gültigen Bereichen; genau 8 Presets aktivieren die Noise Reduction.
+* `processBlock` mit aktivem NoiseSuppressor: 0 Allokationen (Positivkontrolle
+  des Wächters vorhanden).
+* Fremde/unlesbare Host-Zustände bleiben wirkungslos.
+
+### GUI (Offscreen-Render, Linux-VM)
+
+Der Editor wurde mit JUCE 8.0.9 offscreen gerendert und gesichtet (DejaVu als
+Schrift, 840×580 und 672×464):
+
+* 7 Hauptregler mit kompakten Werten (10.0, 12, 16, 24, 100, 4.0s, 18), LOW 80,
+  HIGH 14.0k, Label DENOISE.
+* Untere Reihe: MUSIC GUARD, AI, AUTO Q, SPEECH, VOCALS, MUSIC, LOCK, CLEAR –
+  ohne Überlappung, auch bei Mindestgröße 672×464.
+* Statuszeile über dem Footer: „1 NOTCH · 440 Hz · NEURAL 43% · DENOISE 18 dB
+  SPEECH +42.6 ms“ (Dynamic) bzw. „LISTENING · DBL-CLICK ADDS A FILTER ·
+  NEURAL 0% · DENOISE 18 dB SPEECH STANDBY“ (Analyze).
+* Untertitel „ADAPTIVE FEEDBACK SUPPRESSOR · RESONANCE AI · NOISE AI“ mit
+  korrektem Mittelpunkt; zuvor zeigten Regler Rohwerte wie „24.0000038“ und
+  der Untertitel „Â·“ (beides behoben).
+
+Das ist kein nativer macOS-/Logic-GUI-Test; Schriftdarstellung, Skalierung und
+Accessibility auf macOS stehen aus.
 
 ## Nicht ausgeführt (Blocker)
 
-* Die AudioProcessor-Stufe von `tests/state_test.cpp` (30 Checks: Parameter,
-  Presets, gespeicherte Notches, fremder Zustand, `processBlock` ohne
-  Allokation) braucht die JUCE-Module mit GUI. In der VM fehlen X11-/ALSA-Header
-  und cmake; das CMake-Ziel `defb_state_tests` baut und läuft deshalb in der
-  macOS-CI. Lokal ausgeführt ist der Codec-Teil (28 Checks, 0 Fehler).
-
-* pluginval lokal nicht ausgeführt (kein macOS). Die CI fährt mit pluginval
-  2.0.0-beta3 jetzt die Stufen 5–10; Stufe 9 prüft die Allokation im
-  Audio-Callback am gebauten VST3. Stufe 10 hat in beta3 keinen weiteren Test
-  und läuft als Wiederholung mit.
-* Die drei Bool-Schalter sind zweistufige `AudioParameterChoice` (JUCE 8 speichert
-  rohe Host-Werte sonst als 0,8136). pluginval prüft State/Automation, nicht die
-  GUI-Toggle-Bedienung; die GUI wurde nicht gerendert.
-* AU-Val lief in derselben CI grün; VST3-Validator, GUI-Renderingtest und
-  Accessibility-Test nicht. Das neue Manager-Panel ist nur mit
-  `-fsyntax-only` geprüft, nicht gerendert.
-* Sanitizer-Läufe (ASan/UBSan/TSan) — nicht in dieser CI-Stufe.
-* Realer Hörtest, echte Raum-/Gesangsaufnahmen und ein Hold-out auf echten
-  Bühnen — keine lizenzierten Aufnahmen und keine Hardware in der VM.
-* M3-Inferenz p95 — nur 2 vCPUs hier; gemessen sind 8,30 ms/Patch.
-* 32 Instanzen und 24-Stunden-Lauf — keine Hardware.
+* macOS-CI (universeller AU/VST3-Build, `auval`, pluginval Stufen 5–10, PKG,
+  Rolling-Release) – läuft auf GitHub Actions, nicht in dieser VM.
+* Logic Pro / echtes AU-Laden, Monitorbetrieb, echter Hörtest mit Stimme und
+  Raum: keine Hardware, kein macOS, keine lizenzierten Aufnahmen.
+* Native macOS-Darstellung des Editors, Accessibility- und Skalierungstest.
+* Sanitizer-Läufe (ASan/UBSan/TSan), 24-Stunden-Lauf, 32 Instanzen.
+* M3/Core-ML-Inferenz (nur 2 vCPUs hier; Neuronales Netz p95 8,30 ms/Patch,
+  NoiseNet-S 8,37 ms/Patch).
+* „Rückkopplung vor der Hörbarkeit entfernen“ ist mit synthetischen Messungen
+  belegt, nicht mit einem Hörtest. Ein zusätzlicher „approach“-Vorhersagezweig
+  wurde geprüft und verworfen (Dips auf gehaltenem Akkord); die bestehende
+  Onset-/Fast-Lane-/proaktive Spur bleibt unverändert.
 
 Diese Punkte sind in `docs/RELEASE_READINESS.md` als Blocker geführt.

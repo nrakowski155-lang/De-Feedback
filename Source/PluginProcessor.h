@@ -66,6 +66,14 @@ public:
 private:
     friend class AiWorkerThread;
 
+    // Reads the current parameter values into the engine's plain struct.
+    // Called on the audio thread: no allocation, no locks.
+    defb::Parameters collectParameters() const;
+
+    // True when the AI worker should run NoiseNet-S: the noise stage is
+    // active (reduction > 0.05 dB in Hunt or Dynamic).
+    bool isNoiseReductionRequested() const noexcept;
+
     defb::Engine engine;
 
     juce::AudioProcessorValueTreeState apvts;
@@ -76,6 +84,7 @@ private:
     juce::String aiModelName    { "Builtin" };
     juce::String aiComputeName  { "CPU" };
     int currentProgram = 0;
+    int reportedLatency = 0; // last latency handed to the host
 
     std::atomic<float> aiInferenceMs { 0.0f };
     std::atomic<bool>  aiModelReady  { false };

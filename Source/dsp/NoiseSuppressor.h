@@ -39,7 +39,10 @@ struct NoiseParameters
 //   * gain floor is the configured reduction; the stage never amplifies
 //   * without a fresh neural mask a classical minimum-statistics detector
 //     keeps the stage working (DSP fallback)
-//   * modes limit the attenuation for vocals and music
+//   * voice protection: presence above the mode threshold (Speech 0.85,
+//     Vocals 0.50, Music 0.25) leaves a band untouched; below it the cut
+//     follows a smooth quadratic curve, so wanted signal is never dulled
+//   * modes limit the attenuation (Speech 100 %, Vocals 80 %, Music 50 %)
 //
 // Latency: one STFT frame (kFftSize - 1 = 2047 samples) when enabled, 0 when
 // disabled or when reductionDb is 0. The latency is exact and reported by

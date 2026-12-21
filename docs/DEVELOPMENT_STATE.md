@@ -1,6 +1,6 @@
 # Entwicklungsstand
 
-Stand: 2026-12-14. Nächster Schritt steht am Ende.
+Stand: 2026-12-21. Nächster Schritt steht am Ende.
 
 ## Phase
 
@@ -13,8 +13,18 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 ## Abgeschlossen und verifiziert
 
 * Repository-Audit (`docs/PRODUCTION_AUDIT.md`).
-* Testbasis: 224 DSP-Checks plus 58 State-Checks, 0 Fehler (Befehle in
+* Testbasis: 224 DSP-Checks, 32 Noise-Checks und 73 State-Checks (28 Codec +
+  45 AudioProcessor), **329 Checks, 0 Fehler** (Befehle in
   `docs/TEST_REPORT.md`).
+* **Network B (NoiseNet-S + NoiseSuppressor):** NoiseNet-S (104 609 Parameter)
+  und hybrider NoiseSuppressor mit Stimmschutz-Kurve (Schwellen Speech 0,85 /
+  Vocals 0,50 / Music 0,25), klassischem Fallback, 2047 Samples Latenz nur in
+  Hunt/Dynamic; Editor mit DENOISE-Regler, SPEECH/VOCALS/MUSIC-Tasten und
+  Statuszeile; 8 von 18 Werkspresets aktivieren Netz B; Latenzmeldung wird
+  zur Laufzeit synchronisiert (`setLatencySamples` nur bei Änderung).
+* JUCE-8.0.9-Build in der Linux-VM: `defb_state_tests` kompiliert und linkt
+  `PluginProcessor.cpp` und `PluginEditor.cpp`; Editor offscreen bei 840×580
+  und 672×464 gerendert und gesichtet (kein nativer macOS-Test).
 * ResonanceNet-S trainiert (104 609 Parameter), in C++ eingebettet und gegen
   PyTorch geprüft (max. Abweichung 1,8e-7). Hold-out: Band-F1 0,865,
   Clip-FPR 0,021. Ablation im DSP-Pfad: F1 1,00, FPR 0,00.
@@ -27,29 +37,30 @@ History und Raumprofile als CSV umgesetzt; die Plattformpunkte bleiben offen.
 * Feedback History im Engine-Ringpuffer, CSV/JSON-Export im Manager-Panel.
 * Filter Manager als Liste mit Mehrfachauswahl, Duplizieren, Sperren,
   Gruppenlöschen, Sortieren, CSV-Import/Export und Undo/Redo.
-* JUCE-Übersetzungseinheiten mit `-fsyntax-only` geprüft (weiterhin ohne
-  GUI-Lauf).
-* Host-State-Roundtrip: Codec lokal mit 28 Checks; der volle Test gegen den
-  `DeFeedbackAudioProcessor` (Parameter, Presets, Notches, `processBlock` ohne
-  Allokation) ist das CMake-Ziel `defb_state_tests` und läuft mit 30 Checks in
-  der macOS-CI.
+* Host-State-Roundtrip: Das CMake-Ziel `defb_state_tests` läuft mit 73 Checks
+  (28 Codec + 45 AudioProcessor: Parameter inkl. Noise, Presets, Notches,
+  Latenz-Sync 0 ↔ 2047, `processBlock` ohne Allokation) lokal in der Linux-VM
+  mit JUCE 8.0.9 und in der macOS-CI.
 
 ## Offen (Auszug)
 
-* Sanitizer, GUI-/Accessibility-Tests und der Hörtest: brauchen macOS bzw.
-  echte Aufnahmen.
+* Sanitizer, nativer macOS-GUI-/Accessibility-Test, Logic-/AU-Test und der
+  Hörtest (echte Stimme, Raum, Noise-Reduction) stehen aus: brauchen macOS
+  bzw. echte Aufnahmen. Netz B ist rein synthetisch trainiert.
 * Raumprofile: CSV-Export/Import im Manager vorhanden; ein Profilbrowser mit Namen/Kategorien fehlt.
 * Hybrid-, Setup/Ring-Out- und Protect-Modus; Restore nur nach Machbarkeit.
 * Windows-Build, AAX/CLAP-Analyse.
 * Fine-Tuning von ResonanceNet-S auf echten Raum-/Gesangsaufnahmen.
-* Sichtprüfung des neuen Manager-Panels (kein Display in der VM).
+* „Rückkopplung vor der Hörbarkeit entfernen“ ist nur synthetisch belegt; ein
+  zusätzlicher „approach“-Prädiktor wurde geprüft und verworfen.
 
 ## Nächster konkreter Schritt
 
-Raumprofile sind als CSV-Dateien über EXP/IMP nutzbar (Dateiname = Profilname).
-Pluginval 5–10 und auval sind in der macOS-CI grün. Als Nächstes folgen ein
-Profilbrowser und die Sichtprüfung des GUI bei 100/150/200 % Skalierung. Die Phase-3-Datenmodelle sind ohne macOS testbar und jetzt
-durch 224 Checks abgedeckt.
+Netz B ist im Editor und in den Presets bedienbar. Push auf `main` und
+macOS-CI-Lauf (Build, `auval`, pluginval 5–10, PKG, Rolling-Release) stehen als
+nächster Schritt an; danach folgen der Hörtest in Logic Pro und die native
+macOS-Sichtprüfung bei 100/150/200 % Skalierung. Die Phase-3-Datenmodelle sind
+durch 224 DSP- und 32 Noise-Checks abgedeckt.
 
 ## Build und Test
 

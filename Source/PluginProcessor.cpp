@@ -61,10 +61,10 @@ public:
                         engine.postAiMask (message);
                     }
 
-                    // Network B runs on the same patch when noise reduction is
-                    // enabled. Its own failure cannot affect the feedback mask.
-                    if (processor.noiseReductionParam != nullptr
-                        && processor.noiseReductionParam->load() > 0.05f)
+                    // Network B runs on the same patch while the noise stage is
+                    // active (Hunt/Dynamic with reduction enabled). Its own
+                    // failure cannot affect the feedback mask.
+                    if (processor.isNoiseReductionRequested())
                     {
                         float noiseClip = 0.5f;
 
@@ -225,6 +225,8 @@ namespace
         bool  guard;
         bool  ai;
         bool  autoQ;
+        float noise;     // Network B reduction in dB, 0 = bypass
+        int   noiseMode; // 0 Speech, 1 Vocals, 2 Music
     };
 
     // 18 starting points for the workflows this plugin is built for.
@@ -234,24 +236,28 @@ namespace
 
     const FactoryPreset factoryPresets[kNumFactoryPresets] =
     {
-        { "Live Vocal",       1,  9.0f,  8, 18.0f, 16.0f,  60.0f, 2500.0f, 40.0f, 16000.0f, true, true, true },
-        { "Monitor Safe",     1,  7.0f, 16, 24.0f, 16.0f,  40.0f, 2500.0f, 40.0f, 16000.0f, true, true, true },
-        { "Studio Dynamic",   2, 10.0f, 16, 18.0f, 24.0f, 100.0f, 4000.0f, 40.0f, 16000.0f, true, true, true },
-        { "Speech",           1,  8.0f, 16, 20.0f, 20.0f,  30.0f, 1500.0f, 80.0f, 12000.0f, true, true, true },
-        { "Full Band",        1, 11.0f, 24, 15.0f, 12.0f, 100.0f, 3000.0f, 50.0f, 18000.0f, true, true, true },
-        { "Choir & Ensemble", 1,  8.0f, 20, 20.0f, 20.0f,  80.0f, 3000.0f, 60.0f, 16000.0f, true, true, true },
-        { "Acoustic Guitar",  1,  8.0f, 12, 16.0f, 24.0f,  50.0f, 2500.0f, 70.0f, 16000.0f, true, true, true },
-        { "Drum Kit",         1, 10.0f, 16, 20.0f, 14.0f,  40.0f, 2000.0f, 40.0f, 18000.0f, true, true, true },
-        { "Piano & Keys",     1,  9.0f, 14, 18.0f, 22.0f,  60.0f, 3000.0f, 40.0f, 17000.0f, true, true, true },
-        { "Brass & Winds",    1, 11.0f, 16, 22.0f, 16.0f,  50.0f, 2500.0f, 80.0f, 16000.0f, true, true, true },
-        { "Strings",          1,  9.0f, 16, 18.0f, 20.0f,  70.0f, 3000.0f, 50.0f, 16000.0f, true, true, true },
-        { "Worship",          1,  7.0f, 24, 24.0f, 16.0f,  50.0f, 4000.0f, 40.0f, 16000.0f, true, true, true },
-        { "Theatre Stage",    1,  8.0f, 20, 20.0f, 18.0f,  60.0f, 3000.0f, 50.0f, 16000.0f, true, true, true },
-        { "Conference",       1,  8.0f, 16, 18.0f, 20.0f,  40.0f, 2000.0f, 90.0f, 14000.0f, true, true, true },
-        { "Podcast Studio",   2, 10.0f, 12, 16.0f, 24.0f, 100.0f, 4000.0f, 80.0f, 14000.0f, true, true, true },
-        { "Singer-Songwriter",1,  9.0f, 16, 18.0f, 20.0f,  70.0f, 3000.0f, 60.0f, 16000.0f, true, true, true },
-        { "Monitor Max",      1,  5.0f, 24, 30.0f, 12.0f,  30.0f, 2500.0f, 40.0f, 18000.0f, true, true, true },
-        { "Ring-Out Safe",    1,  6.0f, 24, 26.0f, 18.0f,  20.0f, 8000.0f, 40.0f, 18000.0f, true, true, true }
+        // Network B defaults: studio, speech, worship and solo-vocal presets
+        // enable noise reduction; live instrument and monitor presets keep it
+        // off so their latency stays at 0 samples. Defaults (program 0) match
+        // the parameter defaults: 0 dB, Speech.
+        { "Live Vocal",       1,  9.0f,  8, 18.0f, 16.0f,  60.0f, 2500.0f, 40.0f, 16000.0f, true, true, true,  0.0f, 0 },
+        { "Monitor Safe",     1,  7.0f, 16, 24.0f, 16.0f,  40.0f, 2500.0f, 40.0f, 16000.0f, true, true, true,  0.0f, 0 },
+        { "Studio Dynamic",   2, 10.0f, 16, 18.0f, 24.0f, 100.0f, 4000.0f, 40.0f, 16000.0f, true, true, true, 12.0f, 1 },
+        { "Speech",           1,  8.0f, 16, 20.0f, 20.0f,  30.0f, 1500.0f, 80.0f, 12000.0f, true, true, true, 12.0f, 0 },
+        { "Full Band",        1, 11.0f, 24, 15.0f, 12.0f, 100.0f, 3000.0f, 50.0f, 18000.0f, true, true, true,  6.0f, 2 },
+        { "Choir & Ensemble", 1,  8.0f, 20, 20.0f, 20.0f,  80.0f, 3000.0f, 60.0f, 16000.0f, true, true, true,  6.0f, 2 },
+        { "Acoustic Guitar",  1,  8.0f, 12, 16.0f, 24.0f,  50.0f, 2500.0f, 70.0f, 16000.0f, true, true, true,  0.0f, 0 },
+        { "Drum Kit",         1, 10.0f, 16, 20.0f, 14.0f,  40.0f, 2000.0f, 40.0f, 18000.0f, true, true, true,  0.0f, 0 },
+        { "Piano & Keys",     1,  9.0f, 14, 18.0f, 22.0f,  60.0f, 3000.0f, 40.0f, 17000.0f, true, true, true,  0.0f, 0 },
+        { "Brass & Winds",    1, 11.0f, 16, 22.0f, 16.0f,  50.0f, 2500.0f, 80.0f, 16000.0f, true, true, true,  0.0f, 0 },
+        { "Strings",          1,  9.0f, 16, 18.0f, 20.0f,  70.0f, 3000.0f, 50.0f, 16000.0f, true, true, true,  0.0f, 0 },
+        { "Worship",          1,  7.0f, 24, 24.0f, 16.0f,  50.0f, 4000.0f, 40.0f, 16000.0f, true, true, true,  6.0f, 2 },
+        { "Theatre Stage",    1,  8.0f, 20, 20.0f, 18.0f,  60.0f, 3000.0f, 50.0f, 16000.0f, true, true, true,  0.0f, 0 },
+        { "Conference",       1,  8.0f, 16, 18.0f, 20.0f,  40.0f, 2000.0f, 90.0f, 14000.0f, true, true, true, 12.0f, 0 },
+        { "Podcast Studio",   2, 10.0f, 12, 16.0f, 24.0f, 100.0f, 4000.0f, 80.0f, 14000.0f, true, true, true, 18.0f, 0 },
+        { "Singer-Songwriter",1,  9.0f, 16, 18.0f, 20.0f,  70.0f, 3000.0f, 60.0f, 16000.0f, true, true, true,  9.0f, 1 },
+        { "Monitor Max",      1,  5.0f, 24, 30.0f, 12.0f,  30.0f, 2500.0f, 40.0f, 18000.0f, true, true, true,  0.0f, 0 },
+        { "Ring-Out Safe",    1,  6.0f, 24, 26.0f, 18.0f,  20.0f, 8000.0f, 40.0f, 18000.0f, true, true, true,  0.0f, 0 }
     };
 }
 
@@ -337,16 +343,47 @@ DeFeedbackAudioProcessor::~DeFeedbackAudioProcessor()
     }
 }
 
+defb::Parameters DeFeedbackAudioProcessor::collectParameters() const
+{
+    defb::Parameters p;
+    p.mode          = static_cast<defb::Mode> ((int) std::lround (modeParam->load()));
+    p.sensitivityDb = sensitivityParam->load();
+    p.maxNotches    = (int) std::lround (maxNotchesParam->load());
+    p.depthDb       = depthParam->load();
+    p.q             = qParam->load();
+    p.attackMs      = attackParam->load();
+    p.releaseMs     = releaseParam->load();
+    p.lowFreq       = lowParam->load();
+    p.highFreq      = highParam->load();
+    p.musicGuard    = guardParam->load() > 0.5f;
+    p.aiAssist      = aiAssistParam->load() > 0.5f;
+    p.autoQ         = autoQParam->load() > 0.5f;
+    p.noiseReductionDb = noiseReductionParam->load();
+    p.noiseMode        = static_cast<defb::NoiseMode> ((int) std::lround (noiseModeParam->load()));
+    return p;
+}
+
+bool DeFeedbackAudioProcessor::isNoiseReductionRequested() const noexcept
+{
+    if (noiseReductionParam == nullptr || noiseReductionParam->load() <= 0.05f)
+        return false;
+
+    const int mode = modeParam != nullptr ? (int) std::lround (modeParam->load())
+                                          : (int) defb::Mode::Hunt;
+    return mode == (int) defb::Mode::Hunt || mode == (int) defb::Mode::Dynamic;
+}
+
 void DeFeedbackAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     engine.prepare (sampleRate, samplesPerBlock);
+    engine.setParameters (collectParameters());
     aiInferenceMs.store (0.0f);
 
-    // Report the exact added latency of Network B to the host. 0 samples when
-    // the stage is bypassed, one STFT frame (2047 samples) when it is active.
-    setLatencySamples (noiseReductionParam != nullptr && noiseReductionParam->load() > 0.05f
-                           ? defb::NoiseSuppressor::kLatencySamples
-                           : 0);
+    // Report the effective added latency of Network B to the host: 0 samples
+    // when the stage does not process audio (bypass, Analyze, Manual or 0 dB),
+    // one STFT frame (2047 samples) when it runs in Hunt or Dynamic.
+    reportedLatency = engine.getNoiseLatencySamples();
+    setLatencySamples (reportedLatency);
 }
 
 bool DeFeedbackAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -375,23 +412,18 @@ void DeFeedbackAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, j
     if (numIn == 0 || numSamples == 0)
         return;
 
-    defb::Parameters p;
-    p.mode          = static_cast<defb::Mode> ((int) std::lround (modeParam->load()));
-    p.sensitivityDb = sensitivityParam->load();
-    p.maxNotches    = (int) std::lround (maxNotchesParam->load());
-    p.depthDb       = depthParam->load();
-    p.q             = qParam->load();
-    p.attackMs      = attackParam->load();
-    p.releaseMs     = releaseParam->load();
-    p.lowFreq       = lowParam->load();
-    p.highFreq      = highParam->load();
-    p.musicGuard    = guardParam->load() > 0.5f;
-    p.aiAssist      = aiAssistParam->load() > 0.5f;
-    p.autoQ         = autoQParam->load() > 0.5f;
-    p.noiseReductionDb = noiseReductionParam->load();
-    p.noiseMode        = static_cast<defb::NoiseMode> ((int) std::lround (noiseModeParam->load()));
+    engine.setParameters (collectParameters());
 
-    engine.setParameters (p);
+    // Keep the host's latency compensation in sync when the noise stage starts
+    // or stops (mode switch, reduction to/from 0, preset or state change).
+    // setLatencySamples() is only called when the value actually changes.
+    const int latency = engine.getNoiseLatencySamples();
+
+    if (latency != reportedLatency)
+    {
+        reportedLatency = latency;
+        setLatencySamples (latency);
+    }
 
     if (numIn >= 2)
         engine.process (buffer.getWritePointer (0), buffer.getWritePointer (1), numSamples);
@@ -461,6 +493,8 @@ void DeFeedbackAudioProcessor::setCurrentProgram (int index)
     setBool  ("musicGuard",  preset.guard);
     setBool  ("aiAssist",    preset.ai);
     setBool  ("autoQ",       preset.autoQ);
+    setValue ("noiseReduction", preset.noise);
+    setValue ("noiseMode",      (float) preset.noiseMode);
 }
 
 juce::AudioProcessorEditor* DeFeedbackAudioProcessor::createEditor()

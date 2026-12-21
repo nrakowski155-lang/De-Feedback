@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Behoben
+* **Noise-Stufe in der Oberfläche und am Host (2026-12-21):**
+  * `SliderAttachment` (JUCE 8) überschreibt `textFromValueFunction`; die
+    kompakte Anzeige wird jetzt danach installiert. Vorher zeigten WIDTH,
+    ATTACK, RELEASE, LOW und HIGH Rohwerte wie „24.0000038“ oder „1000.0007324“.
+  * UTF-8-Literal „·“ in `drawText` wird über `String::fromUTF8` gesetzt;
+    vorher erschien „Â·“ in Untertitel und Spektrum-Hinweis.
+  * Beim Moduswechsel Hunt → Analyze → Hunt wurde der STFT-Puffer der
+    Noise-Stufe nicht geleert; die Stufe setzt ihn jetzt beim Ein-/Ausstieg
+    zurück und liefert kein altes Audio.
 * **Sample-Rate-Lücke von ResonanceNet-S:** Bei 96/192 kHz schrumpfte das
   64-Frame-Fenster auf ein Drittel bzw. ein Viertel der Trainingszeit. Die
   Engine dezimiert AI-Frames jetzt (1/2/4) und nutzt eine rate-abhängige
@@ -15,9 +24,28 @@
   erkennt je Band, ob eine gewollte Quelle vorhanden ist; die neue DSP-Stufe
   (`Source/dsp/NoiseSuppressor`) senkt nur Bänder ohne Quelle mit geglätteten
   Band-Gains ab, inklusive klassischem Fallback ohne KI-Maske. Modi
-  Speech/Vocals/Music, 0 dB Bypass (0 Samples Latenz), aktiv 2047 Samples
+  Speech/Vocals/Music mit weicher Stimmschutz-Kurve
+  (`(1 − clamp(presence/Schwelle, 0, 1))²`; Schwellen Speech 0,85 / Vocals
+  0,50 / Music 0,25), 0 dB Bypass (0 Samples Latenz), aktiv 2047 Samples
   Latenz. Plugin-Parameter `noiseReduction`/`noiseMode`, Worker-Aufruf und
-  Latenzmeldung ergänzt; 22 neue Checks in `tests/noise_test.cpp`.
+  Latenzmeldung ergänzt.
+* **Netz B im Editor und in den Presets (2026-12-21):** 7. Hauptregler
+  **DENOISE** (0–24 dB, „OFF“ bei 0), Tasten **SPEECH / VOCALS / MUSIC** in der
+  unteren Reihe, Statuszeile über dem Footer mit dB, Modus und wirksamer
+  Latenz („DENOISE 18 dB SPEECH +42,7 ms“ bzw. „STANDBY“), Tooltips und
+  Untertitel „NOISE AI“. Acht der 18 Werkspresets aktivieren Netz B (Studio
+  Dynamic 12/Vocals, Speech 12/Speech, Full Band 6/Music, Choir & Ensemble
+  6/Music, Worship 6/Music, Conference 12/Speech, Podcast Studio 18/Speech,
+  Singer-Songwriter 9/Vocals); die übrigen bleiben bei 0 dB/Speech.
+* **Latenz-Synchronisation zur Laufzeit:** `Engine::isNoiseStageActive()` und
+  `getNoiseLatencySamples()` liefern 0 außer in Hunt/Dynamic mit Reduktion
+  > 0,05 dB. Das Plugin setzt die Latenz in `prepareToPlay()` und aktualisiert
+  sie über `setLatencySamples()` nur bei Änderung (Modus, Reduktion, Preset,
+  Host-State); der AI-Worker läuft für Netz B nur bei aktiver Stufe.
+* `tests/noise_test.cpp` um Stimmschutz-, Latenz-API- und
+  Reaktivierungs-Checks erweitert (32 Checks); `tests/state_test.cpp` prüft
+  Latenz 0 ↔ 2047, alle 18 Presets und die neuen Parameter im Roundtrip
+  (73 Checks: 28 Codec + 45 AudioProcessor).
 * **Closed-Loop-Simulator** (`training/simulator.py`): rekursive
   Rückkopplungsschleife über Raumimpulsantworten, 6 Raumtypen, Mikrofonbewegung,
   8 Störgeräusche, Sprache/Gesang/Musik.
@@ -29,8 +57,9 @@
 * **Host-State-Roundtrip-Test** (`tests/state_test.cpp`, CMake-Ziel
   `defb_state_tests`): Parameter, Preset-Index und gespeicherte feste Filter
   werden gespeichert, verändert und wieder geladen; fremde oder unlesbare
-  Zustände bleiben wirkungslos. 28 Codec-Checks laufen lokal, 28 weitere
-  Checks gegen den echten `DeFeedbackAudioProcessor` in der macOS-CI.
+  Zustände bleiben wirkungslos. 28 Codec-Checks und 45 Checks gegen den echten
+  `DeFeedbackAudioProcessor` (zusammen 73) laufen lokal in der Linux-VM mit
+  JUCE 8.0.9 und in der macOS-CI.
 * **Filter Manager** im neuen MANAGER-Panel: Liste mit ID, Frequenz, Tiefe,
   Q und Typ, Mehrfachauswahl, Duplizieren, Sperren, Gruppenlöschen,
   Sortieren, CSV-Import/Export und 20-Schritt-Undo/Redo.

@@ -1106,7 +1106,7 @@ void SpectrumDisplay::paint (juce::Graphics& g)
     {
         g.setFont (font (10.0f, true));
         g.setColour (muted.withAlpha (0.55f));
-        g.drawText ("LISTENING  ·  DOUBLE-CLICK ADDS A FILTER", plot,
+        g.drawText (juce::String::fromUTF8 ("LISTENING  ·  DOUBLE-CLICK ADDS A FILTER"), plot,
                     juce::Justification::centred, false);
     }
 }
@@ -1125,6 +1125,9 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
                                                                            : juce::String (v / 1000.0, 1) + "s"; });
     addKnob ("release",     "RELEASE",     [] (double v) { return v < 999.0 ? juce::String ((int) std::lround (v))
                                                                            : juce::String (v / 1000.0, 1) + "s"; });
+    addKnob ("noiseReduction", "DENOISE",  [] (double v) { return v < 0.05 ? juce::String ("OFF")
+                                                                             : juce::String ((int) std::lround (v)); });
+    knobs.back()->slider.setTooltip ("Network B noise reduction: 0 dB = bypass (no latency). Active in Hunt and Dynamic: one STFT frame (2047 samples = 42.65 ms at 48 kHz) of latency.");
     addKnob ("lowFreq",     "LOW",         [] (double v) { return juce::String ((int) std::lround (v)); });
     addKnob ("highFreq",    "HIGH",        [] (double v) { return v >= 1000.0 ? juce::String (v / 1000.0, 1) + "k"
                                                                              : juce::String ((int) std::lround (v)); });
@@ -1154,6 +1157,28 @@ DeFeedbackAudioProcessorEditor::DeFeedbackAudioProcessorEditor (DeFeedbackAudioP
             spectrum.repaint();
         };
         addAndMakeVisible (modeButtons[i]);
+    }
+
+    const juce::StringArray noiseNames { "SPEECH", "VOCALS", "MUSIC" };
+
+    const juce::StringArray noiseTips {
+        "Noise mode Speech: full reduction, strongest voice protection (presence >= 0.85 leaves a band untouched).",
+        "Noise mode Vocals: gentler reduction (80 %), keeps breath and sustain; presence >= 0.50 protects a band.",
+        "Noise mode Music: most conservative (50 %), only clearly noise-only bands (presence < 0.25) are attenuated."
+    };
+
+    for (int i = 0; i < 3; ++i)
+    {
+        noiseModeButtons[i].setButtonText (noiseNames[i]);
+        noiseModeButtons[i].setTooltip (noiseTips[i]);
+        noiseModeButtons[i].setClickingTogglesState (false);
+        noiseModeButtons[i].onClick = [this, i]
+        {
+            auto* param = processor.getApvts().getParameter ("noiseMode");
+            param->setValueNotifyingHost (param->convertTo0to1 ((float) i));
+            updateNoiseModeButtons();
+        };
+        addAndMakeVisible (noiseModeButtons[i]);
     }
 
     guardButton.setClickingTogglesState (true);
@@ -1226,8 +1251,6 @@ void DeFeedbackAudioProcessorEditor::addKnob (const juce::String& paramID, const
     knob->slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     knob->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f,
                                       juce::MathConstants<float>::pi * 2.8f, true);
-    knob->slider.textFromValueFunction = std::move (format);
-
     knob->label.setText (name, juce::dontSendNotification);
     knob->label.setFont (font (9.0f, true));
     knob->label.setJustificationType (juce::Justification::centred);
@@ -1238,6 +1261,11 @@ void DeFeedbackAudioProcessorEditor::addKnob (const juce::String& paramID, const
 
     knob->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (
         processor.getApvts(), paramID, knob->slider);
+
+    // SliderAttachment (JUCE 8) replaces textFromValueFunction with the raw
+    // parameter text, which shows float artefacts such as "24.0000038" for
+    // skewed ranges. Install the compact display format after the attachment.
+    knob->slider.textFromValueFunction = std::move (format);
 
     knobs.push_back (std::move (knob));
 }
@@ -1265,8 +1293,8 @@ void DeFeedbackAudioProcessorEditor::paint (juce::Graphics& g)
 
     g.setFont (font (8.5f * u, true));
     g.setColour (muted);
-    g.drawText ("ADAPTIVE FEEDBACK SUPPRESSOR  ·  RESONANCE AI",
-                juce::Rectangle<float> (24.0f * u, 46.0f * u, 380.0f * u, 14.0f * u),
+    g.drawText (juce::String::fromUTF8 ("ADAPTIVE FEEDBACK SUPPRESSOR  ·  RESONANCE AI  ·  NOISE AI"),
+                juce::Rectangle<float> (24.0f * u, 46.0f * u, 420.0f * u, 14.0f * u),
                 juce::Justification::centredLeft, false);
 
     g.setColour (accent.withAlpha (0.85f));
@@ -1291,12 +1319,12 @@ void DeFeedbackAudioProcessorEditor::resized()
     spectrum.setBounds (spectrumBounds);
     manager->setBounds (spectrumBounds);
 
-    // main knob row
+    // main knob row (feedback controls + DENOISE)
     const float top   = 362.0f * u;
     const float size  = 76.0f * u;
-    const float cell  = (w - 48.0f * u) / 6.0f;
+    const float cell  = (w - 48.0f * u) / 7.0f;
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 7; ++i)
     {
         const float cx = 24.0f * u + cell * ((float) i + 0.5f);
         knobs[(size_t) i]->slider.setBounds (
@@ -1309,9 +1337,9 @@ void DeFeedbackAudioProcessorEditor::resized()
     const float bottomTop = h - 88.0f * u;
     const float small = 50.0f * u;
 
-    for (int i = 6; i < 8; ++i)
+    for (int i = 7; i < 9; ++i)
     {
-        const float cx = 24.0f * u + small * 0.5f + (float) (i - 6) * (small + 26.0f * u);
+        const float cx = 24.0f * u + small * 0.5f + (float) (i - 7) * (small + 26.0f * u);
         knobs[(size_t) i]->slider.setBounds (
             juce::Rectangle<float> (cx - small * 0.5f, bottomTop, small, small).toNearestInt());
         knobs[(size_t) i]->label.setBounds (
@@ -1339,9 +1367,22 @@ void DeFeedbackAudioProcessorEditor::resized()
     clearButton.setBounds (juce::Rectangle<float> (clearX, bottomTop + 12.0f * u,
                                                    clearW, 26.0f * u).toNearestInt());
 
-    statusLabel.setBounds (juce::Rectangle<float> (432.0f * u, bottomTop + 12.0f * u,
-                                                   lockX - 12.0f * u - 432.0f * u,
-                                                   26.0f * u).toNearestInt());
+    // noise mode buttons (lower row, between AUTO Q and LOCK)
+    {
+        const float noiseX    = 430.0f * u;
+        const float noiseEndX = lockX - 12.0f * u;
+        const float noiseGap  = 4.0f * u;
+        const float noiseW    = (noiseEndX - noiseX - 2.0f * noiseGap) / 3.0f;
+
+        for (int i = 0; i < 3; ++i)
+            noiseModeButtons[i].setBounds (juce::Rectangle<float> (noiseX + (float) i * (noiseW + noiseGap),
+                                                                   bottomTop + 12.0f * u,
+                                                                   noiseW, 26.0f * u).toNearestInt());
+    }
+
+    // status line above the footer rule
+    statusLabel.setBounds (juce::Rectangle<float> (24.0f * u, top + size + 18.0f * u,
+                                                   w - 48.0f * u, 16.0f * u).toNearestInt());
 
     // mode buttons (header, right)
     const float bw = 58.0f * u;
@@ -1360,6 +1401,7 @@ void DeFeedbackAudioProcessorEditor::resized()
 void DeFeedbackAudioProcessorEditor::timerCallback()
 {
     updateModeButtons();
+    updateNoiseModeButtons();
     updateStatus();
     updateLockButton();
     if (spectrum.isVisible())
@@ -1416,6 +1458,14 @@ void DeFeedbackAudioProcessorEditor::updateModeButtons()
 
     for (int i = 0; i < 5; ++i)
         modeButtons[i].setToggleState (i == mode, juce::dontSendNotification);
+}
+
+void DeFeedbackAudioProcessorEditor::updateNoiseModeButtons()
+{
+    const int noiseMode = (int) std::lround (processor.getApvts().getRawParameterValue ("noiseMode")->load());
+
+    for (int i = 0; i < 3; ++i)
+        noiseModeButtons[i].setToggleState (i == noiseMode, juce::dontSendNotification);
 }
 
 void DeFeedbackAudioProcessorEditor::updateStatus()
@@ -1479,6 +1529,23 @@ void DeFeedbackAudioProcessorEditor::updateStatus()
     else
     {
         text << "  ·  AI OFF";
+    }
+
+    // Network B status: shows the reduction, the mode and the effective
+    // latency while the stage actually runs (STANDBY in Analyze/Manual/Off).
+    const float noiseReduction = processor.getApvts().getRawParameterValue ("noiseReduction")->load();
+
+    if (noiseReduction > 0.05f)
+    {
+        const int noiseMode = (int) std::lround (processor.getApvts().getRawParameterValue ("noiseMode")->load());
+        const char* noiseModeName = noiseMode == 1 ? "VOCALS" : noiseMode == 2 ? "MUSIC" : "SPEECH";
+
+        text << "  ·  DENOISE " << (int) std::lround (noiseReduction) << " dB " << noiseModeName;
+
+        if (processor.getEngine().isNoiseStageActive())
+            text << "  +" << juce::String (processor.getEngine().getNoiseLatencyMs(), 1) << " ms";
+        else
+            text << "  STANDBY";
     }
 
     statusLabel.setText (text, juce::dontSendNotification);
